@@ -28,7 +28,9 @@ class AppBottomNav extends StatelessWidget {
         children: [
           Expanded(child: _buildNavItem(0, Icons.home_rounded, 'Home')),
           Expanded(child: _buildNavItem(1, Icons.show_chart_rounded, 'Telemetry')),
-          Expanded(child: _buildNavItem(2, Icons.auto_awesome_rounded, 'AI')),
+          Expanded(
+            child: _buildNavItem(2, Icons.chat_bubble_outline_rounded, 'AI Chat'),
+          ),
           Expanded(child: _buildNavItem(3, Icons.article_rounded, 'Logs')),
         ],
       ),

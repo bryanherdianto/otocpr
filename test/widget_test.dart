@@ -4,7 +4,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:auto_cpr/database.dart';
 import 'package:auto_cpr/main.dart';
 import 'package:auto_cpr/screens/telemetry_screen.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:auto_cpr/models/telemetry_models.dart';

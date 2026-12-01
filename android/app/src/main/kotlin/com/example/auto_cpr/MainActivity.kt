@@ -1,6 +1,7 @@
 package com.example.auto_cpr
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -8,10 +9,20 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val modelImport by lazy { LocalAiModelImport(this) }
     private var permissionResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "otocpr/local_ai_model")
+            .setMethodCallHandler { call, result ->
+                when {
+                    call.method != "importModel" -> result.notImplemented()
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ->
+                        result.error("unsupported", "Chat lokal memerlukan Android 11 atau lebih baru.", null)
+                    else -> modelImport.pick(result)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "otocpr/bluetooth")
             .setMethodCallHandler { call, result ->
                 if (call.method != "requestPermissions") {
@@ -33,6 +44,12 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!modelImport.handleResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
