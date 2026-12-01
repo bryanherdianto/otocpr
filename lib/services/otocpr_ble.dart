@@ -5,16 +5,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 
 import '../models/telemetry_models.dart';
+import 'motor_controls.dart';
 
 class OtoCprBle {
   static const deviceName = 'OtoCPR_Kelompok20_DesproMantap';
   static const serviceUuid = '4FAFC201-1FB5-459E-8FCC-C5C9C331914B';
   static const txUuid = 'BEB5483E-36E1-4688-B7F5-EA07361B26A8';
+  static const motorUuid = 'BEB5483E-36E1-4688-B7F5-EA07361B26A9';
   static const pairingCode = '006767';
   static const _permissions = MethodChannel('otocpr/bluetooth');
 
   final _service = Uuid.parse(serviceUuid);
   final _tx = Uuid.parse(txUuid);
+  final _motorUuid = Uuid.parse(motorUuid);
+  Characteristic? _motor;
   late final _ble = FlutterReactiveBle();
 
   bool get isSupported =>
@@ -57,7 +61,18 @@ class OtoCprBle {
         ),
       );
 
-  Stream<List<int>> connect(String deviceId) => Stream.multi((output) {
+  Future<void> writeMotor(MotorCommand command) async {
+    final motor = _motor;
+    if (motor == null) {
+      throw const BleTelemetryException('Motor control is unavailable.');
+    }
+    await motor.write([command.value], withResponse: true);
+  }
+
+  Stream<List<int>> connect(
+    String deviceId, {
+    required VoidCallback onMotorAvailable,
+  }) => Stream.multi((output) {
     StreamSubscription<ConnectionStateUpdate>? connection;
     StreamSubscription<List<int>>? notifications;
     var closed = false;
@@ -71,6 +86,7 @@ class OtoCprBle {
 
     output.onCancel = () async {
       closed = true;
+      _motor = null;
       await notifications?.cancel();
       await connection?.cancel();
     };
@@ -106,7 +122,20 @@ class OtoCprBle {
           try {
             // The protected read participates in Android's GATT bonding flow.
             await _ble.readCharacteristic(endpoint);
+            final services = await _ble.getDiscoveredServices(deviceId);
             if (closed) return;
+            for (final service in services.where(
+              (service) => service.id == _service,
+            )) {
+              for (final characteristic in service.characteristics) {
+                if (characteristic.id == _motorUuid &&
+                    characteristic.isWritableWithResponse) {
+                  _motor = characteristic;
+                  onMotorAvailable();
+                  break;
+                }
+              }
+            }
             notifications = _ble
                 .subscribeToCharacteristic(endpoint)
                 .listen(

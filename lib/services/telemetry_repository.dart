@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import '../database.dart';
 import '../models/telemetry_models.dart';
+import 'motor_controls.dart';
 import 'otocpr_ble.dart';
 import 'wokwi_tcp_client.dart';
 
@@ -43,6 +44,10 @@ class TelemetryRepository {
   int _scanAttempt = 0;
   String? _activeDeviceId;
   final _ble = OtoCprBle();
+  late final motorControls = MotorControls(
+    _ble.writeMotor,
+    (message) => unawaited(disconnectEsp32(message: message)),
+  );
   final WokwiTcpClient _wokwiClient = WokwiTcpClient();
   Future<bool>? _wokwiConnection;
   StreamSubscription<String>? _wokwiLineSub;
@@ -248,7 +253,9 @@ class TelemetryRepository {
       'Bluetooth LE · ${device.name}',
       'Pair with code ${OtoCprBle.pairingCode} if Android asks. Waiting for telemetry…',
     );
-    attachBleCharacteristicStream(_ble.connect(device.id));
+    attachBleCharacteristicStream(
+      _ble.connect(device.id, onMotorAvailable: motorControls.connect),
+    );
   }
 
   Future<bool> connectToWokwi({
@@ -286,6 +293,7 @@ class TelemetryRepository {
 
   void _beginStream(String deviceId, String source, String feedback) {
     _activeDeviceId = deviceId;
+    motorControls.disconnect();
     _lastEspLogAt = null;
     _lastAiLogAt = null;
     _lastLoggedGpsFix = null;
@@ -345,6 +353,7 @@ class TelemetryRepository {
   }) async {
     if (connectionStatus == Esp32ConnectionStatus.disconnecting) return;
     connectionStatusNotifier.value = Esp32ConnectionStatus.disconnecting;
+    motorControls.disconnect();
     stopDiscoveryScan();
     _streamTimer?.cancel();
     final bleLines = _bleLineSub;
@@ -371,6 +380,7 @@ class TelemetryRepository {
         connectionStatus == Esp32ConnectionStatus.disconnecting) {
       return;
     }
+    motorControls.observePwm(sample.pwm);
     if (!isConnected) {
       esp32Notifier.value = esp32.copyWith(
         isConnected: true,
@@ -1438,6 +1448,7 @@ class TelemetryRepository {
   /// Resets in-memory repository state and detaches any test database.
   @visibleForTesting
   Future<void> resetForTesting() async {
+    motorControls.disconnect();
     stopDiscoveryScan();
     _streamTimer?.cancel();
     _activeDeviceId = null;

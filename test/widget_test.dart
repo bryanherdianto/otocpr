@@ -84,7 +84,7 @@ void main() {
     ];
     await tester.pump();
 
-    expect(find.text('00:11:22:33:44:55 · -40 dBm'), findsOneWidget);
+    expect(find.text('00:11:22:33:44:55'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();

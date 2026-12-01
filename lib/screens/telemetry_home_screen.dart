@@ -25,7 +25,7 @@ class TelemetryHomeScreen extends StatelessWidget {
         title: const Text('Local telemetry storage'),
         content: Text(
           '${repo.persistedSampleCount} samples, ${repo.persistedLogCount} logs, '
-          '${repo.persistedSessionCount} sessions. Clearing storage permanently removes these records.',
+          '${repo.persistedSessionCount} sessions will be permanently deleted.',
         ),
         actions: [
           TextButton(
@@ -79,7 +79,15 @@ class TelemetryHomeScreen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            const TelemetryConnectionCard(),
+            Text(
+              'Robotic System',
+              style: AppTypography.sans(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const TelemetryConnectionCard(showMotorControls: true),
             if (onNavigateToTelemetry != null)
               Align(
                 alignment: Alignment.centerLeft,
@@ -89,21 +97,16 @@ class TelemetryHomeScreen extends StatelessWidget {
                   label: const Text('View all readings'),
                 ),
               ),
-            ValueListenableBuilder(
-              valueListenable: repo.firmwareSampleNotifier,
-              builder: (context, sample, _) {
-                return ValueListenableBuilder(
-                  valueListenable: repo.locationNotifier,
-                  builder: (context, location, _) =>
-                      sample?.setRpm != null && location.isGpsLocked
-                      ? const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: DeviceLocationMap(height: 260),
-                        )
-                      : const SizedBox.shrink(),
-                );
-              },
+            const SizedBox(height: 16),
+            Text(
+              'Device Location',
+              style: AppTypography.sans(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
             ),
+            const SizedBox(height: 8),
+            const DeviceLocationMap(),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -136,7 +139,7 @@ class TelemetryHomeScreen extends StatelessWidget {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.description_outlined),
                         title: Text(log.name),
-                        subtitle: Text('${log.time} · ${log.status}'),
+                        subtitle: Text(log.time),
                         trailing: Text(log.size),
                         onTap: onNavigateToLogs,
                       ),

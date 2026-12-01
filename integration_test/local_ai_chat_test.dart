@@ -100,7 +100,21 @@ Future<String> _ask(
 
 class _OfflineHttpOverrides extends HttpOverrides {
   @override
-  HttpClient createHttpClient(SecurityContext? context) {
+  HttpClient createHttpClient(SecurityContext? context) => _OfflineHttpClient();
+}
+
+class _OfflineHttpClient implements HttpClient {
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    if (url.host == 'tile.openstreetmap.org') {
+      throw const SocketException('Map tiles unavailable during offline test.');
+    }
     throw UnsupportedError('Network disabled for offline model verification.');
   }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

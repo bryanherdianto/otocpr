@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <HX711.h>
+#include "motor_cycle.h"
 
 #if !defined(OTOCPR_DISABLE_BLE)
 #include "ble_telemetry.h"
@@ -34,7 +35,7 @@ const int motorR_PWM = 25;
 const int motorL_PWM = 26;
 const int motorEnable = 27;
 const int buzzerPin = 4;
-const int resetButtonPin = 23;
+const int localButtonPin = 23;
 
 const int encoderChA = 32; // Encoder Channel A (interrupt pin)
 const int encoderChB = 33; // Encoder Channel B (direction)
@@ -52,13 +53,9 @@ float rawFrequencyHz = 0.0;
 // --- Load-dependent Motor PWM ---
 const int motorPWM = 200;
 
-// --- One-shot Motor and Buzzer Sequence ---
-const unsigned long motorRunDurationMs = 60000UL;
-const unsigned long buzzerBeepDurationMs = 250UL;
-const unsigned long buzzerSecondBeepStartMs = 1000UL;
-const unsigned long buzzerSequenceDurationMs = 2000UL;
+// --- Timed Motor Cycle and Completion Buzzer ---
+MotorCycle motorCycle;
 const unsigned int buzzerFrequencyHz = 2000;
-unsigned long motorRunStartTime = 0;
 bool buzzerIsOn = false;
 int lastButtonReading = HIGH;
 int stableButtonState = HIGH;
@@ -103,6 +100,9 @@ void IRAM_ATTR encoderISR()
 
 void setup()
 {
+  // Disable the driver before initializing sensors or Bluetooth.
+  digitalWrite(motorEnable, LOW);
+  pinMode(motorEnable, OUTPUT);
   Serial.begin(115200);  
   
   // Print CSV Header
@@ -129,12 +129,10 @@ void setup()
   attachInterrupt(digitalPinToInterrupt(encoderChA), encoderISR, RISING);
 
   // Motor driver setup
-  pinMode(motorEnable, OUTPUT);
-  digitalWrite(motorEnable, HIGH); // Enable both R_EN and L_EN
   pinMode(buzzerPin, OUTPUT);
   digitalWrite(buzzerPin, LOW);
-  pinMode(resetButtonPin, INPUT_PULLUP);
-  lastButtonReading = digitalRead(resetButtonPin);
+  pinMode(localButtonPin, INPUT_PULLUP);
+  lastButtonReading = digitalRead(localButtonPin);
   stableButtonState = lastButtonReading;
   lastButtonChangeTime = millis();
 
@@ -169,7 +167,6 @@ void setup()
 #if !defined(OTOCPR_DISABLE_BLE)
   bleTelemetry.begin();
 #endif
-  motorRunStartTime = millis();
 }
 
 void getSpeed()
@@ -230,43 +227,42 @@ void driveMotor(int pwm, bool clockwise)
 void loop()
 {
   unsigned long now = millis();
-  int buttonReading = digitalRead(resetButtonPin);
+  int buttonReading = digitalRead(localButtonPin);
   if (buttonReading != lastButtonReading) {
     lastButtonChangeTime = now;
     lastButtonReading = buttonReading;
   }
 
-  if (now - lastButtonChangeTime >= buttonDebounceMs &&
-      buttonReading != stableButtonState) {
-    stableButtonState = buttonReading;
-    if (stableButtonState == LOW) {
-      motorRunStartTime = now;
-      digitalWrite(motorEnable, HIGH);
-      if (buzzerIsOn) {
-        noTone(buzzerPin);
-        buzzerIsOn = false;
-      }
-    }
+  const bool buttonChanged = now - lastButtonChangeTime >= buttonDebounceMs &&
+                             buttonReading != stableButtonState;
+  if (buttonChanged) stableButtonState = buttonReading;
+
+#if defined(OTOCPR_DISABLE_BLE)
+  // Wokwi has no BLE controller. Its button starts a local 60-second cycle.
+  motorCycle.update(now, buttonChanged && stableButtonState == LOW, false);
+#else
+  const unsigned commands = bleTelemetry.takeMotorCommands();
+  const bool stop = !bleTelemetry.isAuthenticated() || buttonReading == LOW ||
+                    stableButtonState == LOW || (commands & OtoCprBleTelemetry::stopCommand);
+  motorCycle.update(now, commands & OtoCprBleTelemetry::startCommand, stop);
+#endif
+
+  const bool motorRunning = motorCycle.running();
+  const int appliedMotorPWM = motorRunning ? motorPWM : 0;
+  if (motorRunning) {
+    driveMotor(appliedMotorPWM, true);
+    digitalWrite(motorEnable, HIGH);
+  } else {
+    digitalWrite(motorEnable, LOW);
+    driveMotor(0, true);
   }
 
-  // Non-blocking Load Cell read
+  // Non-blocking load cell read.
   if (scale.is_ready()) {
-    loadCellValue = scale.get_units(1); // Read once without blocking the loop
+    loadCellValue = scale.get_units(1);
   }
 
-  unsigned long motorElapsed = now - motorRunStartTime;
-  bool motorRunning = motorElapsed < motorRunDurationMs;
-  int appliedMotorPWM = motorRunning ? motorPWM : 0;
-
-  bool shouldBuzz = false;
-  if (!motorRunning && motorElapsed < motorRunDurationMs + buzzerSequenceDurationMs) {
-    unsigned long buzzerElapsed = motorElapsed - motorRunDurationMs;
-    shouldBuzz =
-        buzzerElapsed < buzzerBeepDurationMs ||
-        (buzzerElapsed >= buzzerSecondBeepStartMs &&
-         buzzerElapsed < buzzerSecondBeepStartMs + buzzerBeepDurationMs);
-  }
-
+  const bool shouldBuzz = motorCycle.shouldBuzz(now);
   if (shouldBuzz != buzzerIsOn) {
     if (shouldBuzz) {
       tone(buzzerPin, buzzerFrequencyHz);
@@ -274,10 +270,6 @@ void loop()
       noTone(buzzerPin);
     }
     buzzerIsOn = shouldBuzz;
-  }
-
-  if (!motorRunning) {
-    digitalWrite(motorEnable, LOW);
   }
 
   timeElapsed = millis() - timeStamp; 
@@ -334,5 +326,4 @@ void loop()
     lcd.print("    ");
   }
   
-  driveMotor(appliedMotorPWM, true); // Change to 'false' for CCW rotation
 }

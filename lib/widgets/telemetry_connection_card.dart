@@ -3,13 +3,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/telemetry_models.dart';
+import '../services/motor_controls.dart';
 import '../services/otocpr_ble.dart';
 import '../services/telemetry_repository.dart';
 import '../theme/app_theme.dart';
 import 'glass_container.dart';
 
 class TelemetryConnectionCard extends StatelessWidget {
-  const TelemetryConnectionCard({super.key});
+  const TelemetryConnectionCard({super.key, this.showMotorControls = false});
+
+  final bool showMotorControls;
 
   Future<void> _showDevices(
     BuildContext context,
@@ -49,9 +52,7 @@ class TelemetryConnectionCard extends StatelessWidget {
                               contentPadding: EdgeInsets.zero,
                               leading: const Icon(Icons.bluetooth_rounded),
                               title: Text(device.name),
-                              subtitle: Text(
-                                '${device.id} · ${device.rssi} dBm',
-                              ),
+                              subtitle: Text(device.id),
                               onTap: () => Navigator.pop(context, device),
                             ),
                         ],
@@ -87,10 +88,22 @@ class TelemetryConnectionCard extends StatelessWidget {
         repo.connectionStatusNotifier,
         repo.connectionFeedbackNotifier,
         repo.telemetrySourceNotifier,
+        repo.motorControls,
       ]),
       builder: (context, _) {
         final status = repo.connectionStatus;
         final canConnect = status == Esp32ConnectionStatus.disconnected;
+        final motor = repo.motorControls;
+        final showMotor = showMotorControls && !repo.isWokwiConnected;
+        final motorStatus = switch (motor.pending) {
+          MotorCommand.start => 'Starting motor…',
+          MotorCommand.stop => 'Stopping motor…',
+          null => switch (motor.running) {
+            true => 'Motor output on',
+            false => 'Motor output off',
+            null => 'Waiting for motor status…',
+          },
+        };
         return GlassContainer(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -108,7 +121,11 @@ class TelemetryConnectionCard extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      canConnect ? OtoCprBle.deviceName : repo.telemetrySource,
+                      showMotor
+                          ? 'OtoCPR Unit 1'
+                          : canConnect
+                          ? OtoCprBle.deviceName
+                          : repo.telemetrySource,
                       style: AppTypography.sans(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -119,7 +136,11 @@ class TelemetryConnectionCard extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                repo.connectionFeedbackNotifier.value,
+                showMotor && repo.isConnected
+                    ? motor.available
+                          ? motorStatus
+                          : 'Update the ESP32 firmware to enable motor control.'
+                    : repo.connectionFeedbackNotifier.value,
                 style: AppTypography.sans(fontSize: 13, color: AppColors.gray),
               ),
               if (!repo.canUseBluetooth && canConnect) ...[
@@ -143,8 +164,22 @@ class TelemetryConnectionCard extends StatelessWidget {
                       icon: const Icon(Icons.memory_rounded),
                       label: const Text('Connect Wokwi'),
                     ),
+                  if (showMotor) ...[
+                    FilledButton(
+                      onPressed: motor.canStart
+                          ? () => motor.send(MotorCommand.start)
+                          : null,
+                      child: const Text('Start (60 s)'),
+                    ),
+                    OutlinedButton(
+                      onPressed: motor.canStop
+                          ? () => motor.send(MotorCommand.stop)
+                          : null,
+                      child: const Text('Stop'),
+                    ),
+                  ],
                   if (status == Esp32ConnectionStatus.connecting ||
-                      status == Esp32ConnectionStatus.connected)
+                      (!showMotor && status == Esp32ConnectionStatus.connected))
                     OutlinedButton(
                       onPressed: repo.disconnectEsp32,
                       child: Text(repo.isConnected ? 'Disconnect' : 'Cancel'),

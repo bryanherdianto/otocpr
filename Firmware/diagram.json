@@ -52,6 +52,13 @@
       "attrs": {}
     },
     {
+      "type": "wokwi-pushbutton",
+      "id": "startButton",
+      "top": 210,
+      "left": -150,
+      "attrs": { "label": "Start" }
+    },
+    {
       "type": "wokwi-led",
       "id": "ledPwm",
       "top": -110,
@@ -95,6 +102,9 @@
     [ "enc1:GND", "esp:GND.1", "black", [ "h90", "v120" ] ],
     [ "enc1:CLK", "esp:D32", "purple", [ "h60", "v0" ] ],
     [ "enc1:DT", "esp:D33", "magenta", [ "h70", "v10" ] ],
+
+    [ "startButton:1.l", "esp:D23", "blue", [] ],
+    [ "startButton:2.l", "esp:GND.1", "black", [] ],
 
     [ "esp:D25", "rPwm:2", "limegreen", [ "h-60", "v-130" ] ],
     [ "rPwm:1", "ledPwm:A", "limegreen", [] ],

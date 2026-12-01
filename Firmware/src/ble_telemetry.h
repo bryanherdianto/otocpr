@@ -6,9 +6,14 @@
 #include <BLESecurity.h>
 #include <atomic>
 
-class OtoCprBleTelemetry : public BLEServerCallbacks, public BLESecurityCallbacks {
+class OtoCprBleTelemetry : public BLEServerCallbacks, public BLESecurityCallbacks, public BLECharacteristicCallbacks {
 public:
   static constexpr size_t lineCapacity = 112;
+  static constexpr unsigned startCommand = 1;
+  static constexpr unsigned stopCommand = 2;
+
+  unsigned takeMotorCommands() { return motorCommands_.exchange(0); }
+  bool isAuthenticated() const { return authenticated_.load(); }
 
   void begin() {
     queue_ = xQueueCreate(1, sizeof(Line));
@@ -21,6 +26,7 @@ public:
 
     constexpr char name[] = "OtoCPR_Kelompok20_DesproMantap";
     constexpr char serviceUuid[] = "4FAFC201-1FB5-459E-8FCC-C5C9C331914B";
+    constexpr char motorUuid[] = "BEB5483E-36E1-4688-B7F5-EA07361B26A9";
     constexpr char txUuid[] = "BEB5483E-36E1-4688-B7F5-EA07361B26A8";
 
     BLEDevice::init(name);
@@ -41,6 +47,9 @@ public:
     subscription_->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM |
                                         ESP_GATT_PERM_WRITE_ENC_MITM);
     tx_->addDescriptor(subscription_);
+    auto *motor = service->createCharacteristic(motorUuid, BLECharacteristic::PROPERTY_WRITE);
+    motor->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+    motor->setCallbacks(this);
     service->start();
 
     // The 30-byte GAP name exceeds the 29-byte limit for a scan response.
@@ -73,7 +82,15 @@ public:
 
   void onDisconnect(BLEServer *server) override {
     authenticated_.store(false);
+    motorCommands_.fetch_or(stopCommand);
     server->startAdvertising();
+  }
+
+  void onWrite(BLECharacteristic *characteristic) override {
+    if (!authenticated_.load()) return;
+    const auto command = characteristic->getValue();
+    if (command == "S") motorCommands_.fetch_or(startCommand);
+    if (command == "X") motorCommands_.fetch_or(stopCommand);
   }
 
   uint32_t onPassKeyRequest() override { return passkey; }
@@ -112,6 +129,7 @@ private:
   BLECharacteristic *tx_ = nullptr;
   BLE2902 *subscription_ = nullptr;
   QueueHandle_t queue_ = nullptr;
+  std::atomic<unsigned> motorCommands_{0};
   std::atomic<bool> authenticated_{false};
   std::atomic<unsigned> connection_{0};
 };
