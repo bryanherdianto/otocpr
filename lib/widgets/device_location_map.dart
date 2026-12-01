@@ -62,11 +62,6 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
     if (_checking) return;
     _checking = true;
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        _showAction('Phone location is off.', _LocationAction.locationSettings);
-        return;
-      }
-
       var permission = await Geolocator.checkPermission();
       if (request && permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
@@ -75,7 +70,20 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
         _showAction('Location permission is off.', _LocationAction.appSettings);
       } else if (permission == LocationPermission.whileInUse ||
           permission == LocationPermission.always) {
-        if (mounted && _positions == null) _startTracking();
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!mounted) return;
+        if (!serviceEnabled) {
+          _showAction(
+            'Phone location is off.',
+            _LocationAction.locationSettings,
+            keepPhone: true,
+          );
+          if (_phone == null) {
+            unawaited(_loadLastKnownPosition(_trackingSession));
+          }
+        } else if (_positions == null) {
+          _startTracking();
+        }
       } else {
         _showAction(
           'Allow location to see this phone.',
@@ -108,11 +116,24 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
               _showAction(
                 'Could not update phone location.',
                 _LocationAction.request,
+                keepPhone: true,
               );
             }
           },
         );
+    if (_phone == null) unawaited(_loadLastKnownPosition(session));
     unawaited(_initialPosition(session));
+  }
+
+  Future<void> _loadLastKnownPosition(int session) async {
+    try {
+      final position = await Geolocator.getLastKnownPosition();
+      if (position != null && _phone == null) {
+        _updatePosition(position, session, current: false);
+      }
+    } catch (_) {
+      // Some devices have no cached location or make it unavailable.
+    }
   }
 
   Future<void> _initialPosition(int session) async {
@@ -124,28 +145,30 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
         ),
       );
       _updatePosition(position, session);
-    } on TimeoutException {
-      // A fresh fix may still arrive on the ongoing stream.
     } catch (_) {
-      if (mounted && session == _trackingSession && _phone == null) {
+      if (mounted && session == _trackingSession && _message != null) {
         setState(() => _message = 'Waiting for phone location…');
       }
     }
   }
 
-  void _showAction(String message, _LocationAction action) {
+  void _showAction(
+    String message,
+    _LocationAction action, {
+    bool keepPhone = false,
+  }) {
     if (!mounted) return;
     ++_trackingSession;
     unawaited(_positions?.cancel());
     _positions = null;
     setState(() {
-      _phone = null;
+      if (!keepPhone) _phone = null;
       _message = message;
       _action = action;
     });
   }
 
-  void _updatePosition(Position position, int session) {
+  void _updatePosition(Position position, int session, {bool current = true}) {
     if (!mounted || session != _trackingSession) return;
     final previous = _phone;
     if (previous != null && position.timestamp.isBefore(previous.timestamp)) {
@@ -153,8 +176,10 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
     }
     setState(() {
       _phone = position;
-      _message = null;
-      _action = null;
+      if (current) {
+        _message = null;
+        _action = null;
+      }
     });
     if (!_mapReady) return;
     switch (_view) {
@@ -195,7 +220,7 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
           point,
           DeviceLocationMap.unitTwoLocation,
         ]),
-        padding: const EdgeInsets.fromLTRB(68, 64, 68, 58),
+        padding: const EdgeInsets.fromLTRB(80, 82, 80, 58),
         maxZoom: 16,
       ),
     );
@@ -255,13 +280,20 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
                 ),
                 MarkerLayer(
                   markers: [
-                    if (phone != null)
-                      _marker(phone, 'This phone', AppColors.cyan),
                     _marker(
                       DeviceLocationMap.unitTwoLocation,
                       'OtoCPR Unit 2',
                       AppColors.purple,
                     ),
+                    if (phone != null)
+                      _marker(
+                        phone,
+                        'OtoCPR Unit 1',
+                        AppColors.cyan,
+                        detail: _message == null
+                            ? 'This phone'
+                            : 'Last known phone location',
+                      ),
                   ],
                 ),
                 SimpleAttributionWidget(
@@ -307,10 +339,15 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
     );
   }
 
-  Marker _marker(LatLng point, String label, Color color) => Marker(
+  Marker _marker(
+    LatLng point,
+    String label,
+    Color color, {
+    String? detail,
+  }) => Marker(
     point: point,
-    width: 124,
-    height: 58,
+    width: detail == null ? 124 : 160,
+    height: detail == null ? 58 : 78,
     alignment: Alignment.topCenter,
     child: FittedBox(
       fit: BoxFit.scaleDown,
@@ -325,9 +362,22 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              child: Text(
-                label,
-                style: const TextStyle(fontSize: 11, color: Colors.white),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(fontSize: 11, color: Colors.white),
+                  ),
+                  if (detail != null)
+                    Text(
+                      detail,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.gray,
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
