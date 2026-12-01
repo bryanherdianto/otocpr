@@ -87,16 +87,10 @@ class TelemetryHomeScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            const TelemetryConnectionCard(showMotorControls: true),
-            if (onNavigateToTelemetry != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: onNavigateToTelemetry,
-                  icon: const Icon(Icons.show_chart_rounded),
-                  label: const Text('View all readings'),
-                ),
-              ),
+            TelemetryConnectionCard(
+              showMotorControls: true,
+              onOpenTelemetry: onNavigateToTelemetry,
+            ),
             const SizedBox(height: 16),
             Text(
               'Device Location',

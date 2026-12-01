@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:auto_cpr/database.dart';
 import 'package:auto_cpr/main.dart';
 import 'package:auto_cpr/screens/telemetry_screen.dart';
+import 'package:auto_cpr/widgets/telemetry_connection_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:auto_cpr/models/telemetry_models.dart';
@@ -51,6 +52,57 @@ void main() {
     expect(find.text('4200 ms'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     repo.firmwareSampleNotifier.value = null;
+  });
+
+  testWidgets('Robotic System shows live readings and linked controls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = TelemetryRepository.instance;
+    addTearDown(() {
+      repo.motorControls.disconnect();
+      repo.firmwareSampleNotifier.value = null;
+      repo.connectionStatusNotifier.value = Esp32ConnectionStatus.disconnected;
+    });
+    var openedTelemetry = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: TelemetryConnectionCard(
+              showMotorControls: true,
+              onOpenTelemetry: () => openedTelemetry = true,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('—'), findsNWidgets(3));
+    repo.connectionStatusNotifier.value = Esp32ConnectionStatus.connected;
+    repo.motorControls.connect();
+    repo.motorControls.observePwm(200);
+    expect(repo.ingestFirmwareCsvLine('4200,108.4,200,-24,120,-65.2'), isTrue);
+    await tester.pump();
+
+    expect(find.text('108.4'), findsOneWidget);
+    expect(find.text('200'), findsOneWidget);
+    expect(find.text('-24'), findsOneWidget);
+    final start = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Start (60 s)'),
+    );
+    final stop = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, 'Stop'),
+    );
+    expect(start.onPressed, isNull);
+    expect(stop.onPressed, isNotNull);
+    await tester.tap(find.text('Telemetry'));
+    await tester.pumpAndSettle();
+    expect(openedTelemetry, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Bluetooth picker lays out discovered hardware on a phone', (
