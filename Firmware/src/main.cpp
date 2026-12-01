@@ -29,6 +29,7 @@ const int motorR_PWM = 25;
 const int motorL_PWM = 26;
 const int motorEnable = 27;
 const int buzzerPin = 4;
+const int resetButtonPin = 23;
 
 const int encoderChA = 32; // Encoder Channel A (interrupt pin)
 const int encoderChB = 33; // Encoder Channel B (direction)
@@ -44,26 +45,20 @@ int rawEncoderCounts = 0;
 float rawFrequencyHz = 0.0;
 
 // --- Load-dependent Motor PWM ---
-const float maxLoadCellValue = 2147483.0f;
-const float loadCellPwmThreshold = maxLoadCellValue * 0.40f;
-const float loadCellMotorStopThreshold = 100000.0f;
-const int baseMotorPWM = 240;
-int motorPWM = baseMotorPWM;
+const int motorPWM = 200;
 
-// --- Motor and Buzzer Cycle ---
-const unsigned long motorOnDurationMs = 10000UL;
-const unsigned long motorOffDurationMs = 15000UL;
-const unsigned long motorCycleDurationMs = motorOnDurationMs + motorOffDurationMs;
-const unsigned long buzzerBeepDurationMs = 500UL;
-const unsigned long buzzerGapDurationMs = 250UL;
-const unsigned long buzzerPauseDurationMs = 1000UL;
-const unsigned long buzzerPatternDurationMs =
-    buzzerBeepDurationMs * 2 + buzzerGapDurationMs + buzzerPauseDurationMs;
+// --- One-shot Motor and Buzzer Sequence ---
+const unsigned long motorRunDurationMs = 60000UL;
+const unsigned long buzzerBeepDurationMs = 250UL;
+const unsigned long buzzerSecondBeepStartMs = 1000UL;
+const unsigned long buzzerSequenceDurationMs = 2000UL;
 const unsigned int buzzerFrequencyHz = 2000;
-unsigned long motorCycleStartTime = 0;
+unsigned long motorRunStartTime = 0;
 bool buzzerIsOn = false;
-bool loadThresholdStopActive = false;
-bool loadThresholdEnabled = false;
+int lastButtonReading = HIGH;
+int stableButtonState = HIGH;
+unsigned long lastButtonChangeTime = 0;
+const unsigned long buttonDebounceMs = 50UL;
 
 /* PID speed control, disabled while using fixed PWM:
 int motorSetSpeed = 100; // Desired motor speed in RPM
@@ -133,6 +128,10 @@ void setup()
   digitalWrite(motorEnable, HIGH); // Enable both R_EN and L_EN
   pinMode(buzzerPin, OUTPUT);
   digitalWrite(buzzerPin, LOW);
+  pinMode(resetButtonPin, INPUT_PULLUP);
+  lastButtonReading = digitalRead(resetButtonPin);
+  stableButtonState = lastButtonReading;
+  lastButtonChangeTime = millis();
 
   // Initialize PWM channels (Handles both old and new ESP32 Cores)
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -162,7 +161,7 @@ void setup()
 
 #endif
 
-  motorCycleStartTime = millis();
+  motorRunStartTime = millis();
 }
 
 void getSpeed()
@@ -222,50 +221,55 @@ void driveMotor(int pwm, bool clockwise)
 
 void loop()
 {
+  unsigned long now = millis();
+  int buttonReading = digitalRead(resetButtonPin);
+  if (buttonReading != lastButtonReading) {
+    lastButtonChangeTime = now;
+    lastButtonReading = buttonReading;
+  }
+
+  if (now - lastButtonChangeTime >= buttonDebounceMs &&
+      buttonReading != stableButtonState) {
+    stableButtonState = buttonReading;
+    if (stableButtonState == LOW) {
+      motorRunStartTime = now;
+      digitalWrite(motorEnable, HIGH);
+      if (buzzerIsOn) {
+        noTone(buzzerPin);
+        buzzerIsOn = false;
+      }
+    }
+  }
+
   // Non-blocking Load Cell read
   if (scale.is_ready()) {
     loadCellValue = scale.get_units(1); // Read once without blocking the loop
   }
 
-  motorPWM = loadCellValue >= loadCellPwmThreshold ? 250 : baseMotorPWM;
-
-  unsigned long cyclePosition =
-      (millis() - motorCycleStartTime) % motorCycleDurationMs;
-  bool withinMotorOnWindow = cyclePosition < motorOnDurationMs;
-  if (withinMotorOnWindow) {
-    if (loadThresholdEnabled &&
-        loadCellValue >= loadCellMotorStopThreshold) {
-      loadThresholdStopActive = true;
-    }
-  } else {
-    loadThresholdEnabled = true;
-    loadThresholdStopActive = false;
-  }
-
-  bool motorRunning = withinMotorOnWindow && !loadThresholdStopActive;
+  unsigned long motorElapsed = now - motorRunStartTime;
+  bool motorRunning = motorElapsed < motorRunDurationMs;
   int appliedMotorPWM = motorRunning ? motorPWM : 0;
 
-  if (withinMotorOnWindow) {
-    if (buzzerIsOn) {
-      noTone(buzzerPin);
-      buzzerIsOn = false;
-    }
-  } else {
-    unsigned long offElapsed = cyclePosition - motorOnDurationMs;
-    unsigned long patternPosition = offElapsed % buzzerPatternDurationMs;
-    bool shouldBuzz =
-        patternPosition < buzzerBeepDurationMs ||
-        (patternPosition >= buzzerBeepDurationMs + buzzerGapDurationMs &&
-         patternPosition < buzzerBeepDurationMs * 2 + buzzerGapDurationMs);
+  bool shouldBuzz = false;
+  if (!motorRunning && motorElapsed < motorRunDurationMs + buzzerSequenceDurationMs) {
+    unsigned long buzzerElapsed = motorElapsed - motorRunDurationMs;
+    shouldBuzz =
+        buzzerElapsed < buzzerBeepDurationMs ||
+        (buzzerElapsed >= buzzerSecondBeepStartMs &&
+         buzzerElapsed < buzzerSecondBeepStartMs + buzzerBeepDurationMs);
+  }
 
-    if (shouldBuzz != buzzerIsOn) {
-      if (shouldBuzz) {
-        tone(buzzerPin, buzzerFrequencyHz);
-      } else {
-        noTone(buzzerPin);
-      }
-      buzzerIsOn = shouldBuzz;
+  if (shouldBuzz != buzzerIsOn) {
+    if (shouldBuzz) {
+      tone(buzzerPin, buzzerFrequencyHz);
+    } else {
+      noTone(buzzerPin);
     }
+    buzzerIsOn = shouldBuzz;
+  }
+
+  if (!motorRunning) {
+    digitalWrite(motorEnable, LOW);
   }
 
   timeElapsed = millis() - timeStamp; 
