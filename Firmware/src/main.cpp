@@ -3,69 +3,6 @@
 #include <LiquidCrystal_I2C.h>
 #include <HX711.h>
 
-// --- NEO-6M GPS (UART2) ---
-// Build-time switches (set in platformio.ini -> build_flags):
-//   ENABLE_GPS=0        -> compile the original firmware with no GPS at all
-//   GPS_USE_EMULATOR=1  -> use the in-firmware NEO-6M emulator instead of a
-//                          physical module (no GPS hardware required)
-//   GPS_ECHO_NMEA=1     -> mirror the raw NMEA stream to Serial (debug only,
-//                          breaks the CSV output)
-//   WOKWI_SIMULATION=1  -> set by the [env:wokwi] build (Wokwi simulator)
-#ifndef ENABLE_GPS
-#define ENABLE_GPS 1
-#endif
-#ifndef GPS_USE_EMULATOR
-#define GPS_USE_EMULATOR 0
-#endif
-#ifndef GPS_ECHO_NMEA
-#define GPS_ECHO_NMEA 0
-#endif
-#ifndef GPS_HUMAN_LOG
-#define GPS_HUMAN_LOG 0
-#endif
-#ifndef LCD_CYCLE_GPS
-#define LCD_CYCLE_GPS 1
-#endif
-#ifndef ENABLE_BLE
-#define ENABLE_BLE 0
-#endif
-
-#if ENABLE_BLE
-#include "ble_telemetry.h"
-OtoCprBleTelemetry bleTelemetry;
-#endif
-
-#if ENABLE_GPS
-#include "gps_neo6m.h"
-
-// NEO-6M module header mapping (GY-NEO6MV2):
-// VCC -> 3.3V or 5V
-// GND -> GND
-// TX  -> Pin 16 (ESP32 RX2)
-// RX  -> Pin 17 (ESP32 TX2)
-const int GPS_RX_PIN = 16;       // ESP32 receives on this pin (module TX)
-const int GPS_TX_PIN = 17;       // ESP32 transmits on this pin (module RX)
-const uint32_t GPS_BAUD = 9600;  // NEO-6M factory default
-Neo6mGps gps;
-
-// Emulator defaults (only used when GPS_USE_EMULATOR=1); override with -D flags.
-#ifndef GPS_SIM_LAT
-#define GPS_SIM_LAT -6.2088
-#endif
-#ifndef GPS_SIM_LON
-#define GPS_SIM_LON 106.8456
-#endif
-#ifndef GPS_SIM_SPEED_KMH
-#define GPS_SIM_SPEED_KMH 18.0
-#endif
-#ifndef GPS_SIM_COURSE_DEG
-#define GPS_SIM_COURSE_DEG 25.9
-#endif
-#ifndef GPS_SIM_SATS
-#define GPS_SIM_SATS 8
-#endif
-#endif // ENABLE_GPS
-
 // --- Load Cell Pins (HX711) ---
 const int LOADCELL_DOUT_PIN = 19; // Connect to DT
 const int LOADCELL_SCK_PIN = 18;  // Connect to SCK
@@ -91,30 +28,53 @@ LiquidCrystal_I2C lcd(0x27, 20, 4);
 const int motorR_PWM = 25;
 const int motorL_PWM = 26;
 const int motorEnable = 27;
+const int buzzerPin = 4;
 
-const int encoderChA = 32; 
-const int encoderChB = 33; 
+const int encoderChA = 32; // Encoder Channel A (interrupt pin)
+const int encoderChB = 33; // Encoder Channel B (direction)
 
-// --- Motor & Encoder Variables ---
-volatile int encoder_pos = 0; 
+// --- Motor & Encoder Variables (PG45 24V 120RPM) ---
+volatile long encoder_pos = 0; 
 float countSpeed_PPM;
-float gearRatio = 65.0;  // Adjust if your motor's gear ratio is different
-float encoderPPR = 11.0; // Based on the RoboticX spec (11 PPR)
+float gearRatio = 71.0;  // PG45 24V 120RPM planetary gear ratio (1:71)
+float encoderPPR = 7.0;  // PG45 magnetic Hall encoder (7 PPR; change to 200.0 if using 200 PPR optical variant)
 float encoderSpeedRPM;   
 float gearBoxoutputSpeedRPM; 
 int rawEncoderCounts = 0;
 float rawFrequencyHz = 0.0;
 
-// --- PID & Speed Control Variables ---
+// --- Load-dependent Motor PWM ---
+const float maxLoadCellValue = 2147483.0f;
+const float loadCellPwmThreshold = maxLoadCellValue * 0.40f;
+const float loadCellMotorStopThreshold = 100000.0f;
+const int baseMotorPWM = 240;
+int motorPWM = baseMotorPWM;
+
+// --- Motor and Buzzer Cycle ---
+const unsigned long motorOnDurationMs = 10000UL;
+const unsigned long motorOffDurationMs = 15000UL;
+const unsigned long motorCycleDurationMs = motorOnDurationMs + motorOffDurationMs;
+const unsigned long buzzerBeepDurationMs = 500UL;
+const unsigned long buzzerGapDurationMs = 250UL;
+const unsigned long buzzerPauseDurationMs = 1000UL;
+const unsigned long buzzerPatternDurationMs =
+    buzzerBeepDurationMs * 2 + buzzerGapDurationMs + buzzerPauseDurationMs;
+const unsigned int buzzerFrequencyHz = 2000;
+unsigned long motorCycleStartTime = 0;
+bool buzzerIsOn = false;
+bool loadThresholdStopActive = false;
+bool loadThresholdEnabled = false;
+
+/* PID speed control, disabled while using fixed PWM:
 int motorSetSpeed = 100; // Desired motor speed in RPM
-int motorPWM = 0;
 double error = 0;
 double error_I = 0;
 double error_D = 0;
 double past_error = 0;
-const float Kp = 2.0;  
-const float Ki = 1.0;     
-const float Kd = 0.0;  
+const float Kp = 3.0;
+const float Ki = 2.0;
+const float Kd = 0.0;
+*/
 
 // --- Timer Variables ---
 unsigned long timeStamp = 0;
@@ -146,46 +106,12 @@ void setup()
   Serial.begin(115200);  
   
   // Print CSV Header
-  Serial.print("Time(ms),Set_RPM,Actual_RPM,PWM,Raw_Counts,Freq_Hz,LoadCell");
-#if ENABLE_GPS
-  // Extra GPS columns are appended so existing CSV consumers keep working.
-  Serial.print(",GPS_Fix,Latitude,Longitude,Satellites,Speed_kmh,Altitude_m,GPS_UTC");
-#endif
-  Serial.println();
-
-#if ENABLE_GPS
-  // GPS setup (started early so the module/emulator can begin acquiring)
-#if GPS_USE_EMULATOR
-  neo6m_sim_config_t gpsCfg;
-  neo6m_sim_default_config(&gpsCfg);
-  gpsCfg.start_lat_deg = GPS_SIM_LAT;
-  gpsCfg.start_lon_deg = GPS_SIM_LON;
-  gpsCfg.seed = (uint32_t)esp_random();
-  neo6m_sim_inputs_t gpsIn;
-  neo6m_sim_default_inputs(&gpsIn);
-  gpsIn.speed_kmh = GPS_SIM_SPEED_KMH;
-  gpsIn.course_deg = GPS_SIM_COURSE_DEG;
-  gpsIn.sats_used = GPS_SIM_SATS;
-  gps.beginEmulator(gpsCfg, gpsIn, GPS_BAUD);
-#else
-  gps.beginUart(Serial2, GPS_RX_PIN, GPS_TX_PIN, GPS_BAUD);
-#endif
-#if GPS_ECHO_NMEA
-  gps.setEcho(&Serial);
-#endif
-#endif // ENABLE_GPS
-
-#if ENABLE_BLE
-  // Wireless BLE UART setup (for real ESP32 hardware -> Flutter app)
-  bleTelemetry.begin("OtoCPR Unit 01");
-#endif
+  Serial.println("Time(ms),Actual_RPM,PWM,Encoder_Counts,Freq_Hz,LoadCell");
 
   // Load Cell setup
   scale.begin(LOADCELL_DOUT_PIN, LOADCELL_SCK_PIN);
   scale.set_scale(); // Set calibration factor here later
-  if (scale.wait_ready_timeout(1000)) {
-    scale.tare();      // Auto-zero
-  }
+  scale.tare();      // Auto-zero
 
   // Initialize LCD
   lcd.init();
@@ -194,7 +120,7 @@ void setup()
   lcd.print("ESP32 Motor Control");
   lcd.setCursor(0, 1);
   lcd.print("Initializing...");
-  delay(1000);
+  delay(500);
   lcd.clear();
 
   // Encoder setup
@@ -205,53 +131,73 @@ void setup()
   // Motor driver setup
   pinMode(motorEnable, OUTPUT);
   digitalWrite(motorEnable, HIGH); // Enable both R_EN and L_EN
+  pinMode(buzzerPin, OUTPUT);
+  digitalWrite(buzzerPin, LOW);
 
   // Initialize PWM channels (Handles both old and new ESP32 Cores)
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  analogWriteFrequency(pwmFreq);
-  analogWriteResolution(pwmResolution);
+
   pinMode(motorR_PWM, OUTPUT);
   pinMode(motorL_PWM, OUTPUT);
+
+  analogWriteFrequency(motorR_PWM, pwmFreq);
+  analogWriteFrequency(motorL_PWM, pwmFreq);
+
+  analogWriteResolution(motorR_PWM, pwmResolution);
+  analogWriteResolution(motorL_PWM, pwmResolution);
+
+  analogWrite(motorR_PWM, 0);
+  analogWrite(motorL_PWM, 0);
+
 #else
+
   ledcSetup(rPwmChannel, pwmFreq, pwmResolution);
   ledcAttachPin(motorR_PWM, rPwmChannel);
-  
+
   ledcSetup(lPwmChannel, pwmFreq, pwmResolution);
   ledcAttachPin(motorL_PWM, lPwmChannel);
+
+  ledcWrite(rPwmChannel, 0);
+  ledcWrite(lPwmChannel, 0);
+
 #endif
+
+  motorCycleStartTime = millis();
 }
 
 void getSpeed()
 {  
-  int current_pos;
+  long current_pos;
   
   portENTER_CRITICAL(&mux);
   current_pos = encoder_pos;
   encoder_pos = 0; 
   portEXIT_CRITICAL(&mux);
 
+  // Use abs() so speed reading is always positive regardless of ChA/ChB wiring phase
+  long pulseCount = abs(current_pos);
   rawEncoderCounts = current_pos;
-  rawFrequencyHz = 1000.0 * (float)current_pos / timeElapsed; // Pulses per second (Hz)
+  rawFrequencyHz = 1000.0 * (float)pulseCount / timeElapsed; // Pulses per second (Hz)
 
-  countSpeed_PPM = 1000.0 * 60.0 * (float)current_pos / timeElapsed; 
+  countSpeed_PPM = 1000.0 * 60.0 * (float)pulseCount / timeElapsed; 
   encoderSpeedRPM = countSpeed_PPM / encoderPPR; 
   gearBoxoutputSpeedRPM = encoderSpeedRPM / gearRatio; 
 }
 
-void computePID()
+/* void computePID()
 {
   error = motorSetSpeed - gearBoxoutputSpeedRPM;
   error_I = error_I + error;
   error_D = past_error - error;
   past_error = error;
-  
+
   if (error_I > 200) error_I = 0; // limit integral windup
-  
+
   motorPWM = Kp * error + Ki * error_I + Kd * error_D;
-  
+
   if (motorPWM >= 255) motorPWM = 255;
   else if (motorPWM <= 0) motorPWM = 0;
-}
+} */
 
 void driveMotor(int pwm, bool clockwise)
 {
@@ -281,148 +227,73 @@ void loop()
     loadCellValue = scale.get_units(1); // Read once without blocking the loop
   }
 
-#if ENABLE_GPS
-  // Non-blocking GPS read (drains UART2 / runs the emulator)
-  gps.update();
-#endif
+  motorPWM = loadCellValue >= loadCellPwmThreshold ? 250 : baseMotorPWM;
+
+  unsigned long cyclePosition =
+      (millis() - motorCycleStartTime) % motorCycleDurationMs;
+  bool withinMotorOnWindow = cyclePosition < motorOnDurationMs;
+  if (withinMotorOnWindow) {
+    if (loadThresholdEnabled &&
+        loadCellValue >= loadCellMotorStopThreshold) {
+      loadThresholdStopActive = true;
+    }
+  } else {
+    loadThresholdEnabled = true;
+    loadThresholdStopActive = false;
+  }
+
+  bool motorRunning = withinMotorOnWindow && !loadThresholdStopActive;
+  int appliedMotorPWM = motorRunning ? motorPWM : 0;
+
+  if (withinMotorOnWindow) {
+    if (buzzerIsOn) {
+      noTone(buzzerPin);
+      buzzerIsOn = false;
+    }
+  } else {
+    unsigned long offElapsed = cyclePosition - motorOnDurationMs;
+    unsigned long patternPosition = offElapsed % buzzerPatternDurationMs;
+    bool shouldBuzz =
+        patternPosition < buzzerBeepDurationMs ||
+        (patternPosition >= buzzerBeepDurationMs + buzzerGapDurationMs &&
+         patternPosition < buzzerBeepDurationMs * 2 + buzzerGapDurationMs);
+
+    if (shouldBuzz != buzzerIsOn) {
+      if (shouldBuzz) {
+        tone(buzzerPin, buzzerFrequencyHz);
+      } else {
+        noTone(buzzerPin);
+      }
+      buzzerIsOn = shouldBuzz;
+    }
+  }
 
   timeElapsed = millis() - timeStamp; 
   if (timeElapsed >= sampleRate)
   {
     getSpeed();
-    computePID();
+    // computePID();
     
     timeStamp = millis();
     
     // Output formatted as CSV
     Serial.print(millis());
     Serial.print(",");
-    Serial.print(motorSetSpeed);
-    Serial.print(",");
     Serial.print(gearBoxoutputSpeedRPM);
     Serial.print(",");
-    Serial.print(motorPWM);
+    Serial.print(appliedMotorPWM);
     Serial.print(",");
     Serial.print(rawEncoderCounts);
     Serial.print(",");
     Serial.print(rawFrequencyHz);
     Serial.print(",");
-    Serial.print(loadCellValue);
-#if ENABLE_GPS
-    Serial.print(",");
-    Serial.print(gps.hasFix() ? 1 : 0);
-    Serial.print(",");
-    Serial.print(gps.latitude(), 6);
-    Serial.print(",");
-    Serial.print(gps.longitude(), 6);
-    Serial.print(",");
-    Serial.print(gps.satellites());
-    Serial.print(",");
-    Serial.print(gps.speedKmph(), 2);
-    Serial.print(",");
-    Serial.print(gps.altitudeMeters(), 1);
-    Serial.print(",");
-    char utcBuf[24];
-    gps.formatUtcDateTime(utcBuf, sizeof(utcBuf));
-    Serial.print(utcBuf);
-#endif
-    Serial.println();
-
-#if ENABLE_BLE
-    if (bleTelemetry.isConnected()) {
-      char bleLine[192];
-#if ENABLE_GPS
-      snprintf(bleLine, sizeof(bleLine),
-               "%lu,%d,%.2f,%d,%d,%.2f,%.2f,%d,%.6f,%.6f,%lu,%.2f,%.1f,%s
-",
-               millis(), motorSetSpeed, gearBoxoutputSpeedRPM, motorPWM,
-               rawEncoderCounts, rawFrequencyHz, loadCellValue,
-               gps.hasFix() ? 1 : 0, gps.latitude(), gps.longitude(),
-               (unsigned long)gps.satellites(), gps.speedKmph(),
-               gps.altitudeMeters(), utcBuf);
-#else
-      snprintf(bleLine, sizeof(bleLine), "%lu,%d,%.2f,%d,%d,%.2f,%.2f
-",
-               millis(), motorSetSpeed, gearBoxoutputSpeedRPM, motorPWM,
-               rawEncoderCounts, rawFrequencyHz, loadCellValue);
-#endif
-      bleTelemetry.notifyLine(bleLine);
-    }
-#endif
-
-#if ENABLE_GPS && GPS_HUMAN_LOG
-    static unsigned long lastGpsPrintMs = 0;
-    if (millis() - lastGpsPrintMs >= 1000) {
-      lastGpsPrintMs = millis();
-      if (millis() > 5000 && gps.charsProcessed() < 10) {
-        Serial.println(F("[GPS] No GPS data received: check wiring"));
-      } else if (gps.hasFix()) {
-        Serial.print(F("[GPS] Lat: "));
-        Serial.print(gps.latitude(), 6);
-        Serial.print(F(" | Lon: "));
-        Serial.print(gps.longitude(), 6);
-        Serial.print(F(" | Alt: "));
-        Serial.print(gps.altitudeMeters(), 1);
-        Serial.print(F(" m | Spd: "));
-        Serial.print(gps.speedKmph(), 1);
-        Serial.print(F(" km/h | Sats: "));
-        Serial.print(gps.satellites());
-        Serial.print(F(" | UTC: "));
-        Serial.println(utcBuf);
-      } else {
-        Serial.println(F("[GPS] Acquiring satellite fix..."));
-      }
-    }
-#endif
+    Serial.println(loadCellValue);
     
     // Update LCD
-#if ENABLE_GPS && LCD_CYCLE_GPS
-    bool showGpsPage = ((millis() / 4000) % 2 == 1);
-    static bool prevGpsPage = false;
-    if (showGpsPage != prevGpsPage) {
-      lcd.clear();
-      prevGpsPage = showGpsPage;
-    }
-    if (showGpsPage) {
-      char line[21];
-      if (!gps.isAlive()) {
-        snprintf(line, sizeof(line), "%-20s", "GPS: Check Wiring");
-      } else if (gps.hasFix()) {
-        snprintf(line, sizeof(line), "GPS:FIX Sats:%-2lu     ", (unsigned long)gps.satellites());
-      } else {
-        snprintf(line, sizeof(line), "%-20s", "GPS: Searching...");
-      }
-      lcd.setCursor(0, 0);
-      lcd.print(line);
-
-      if (gps.hasFix()) {
-        snprintf(line, sizeof(line), "Lat:%12.6f    ", gps.latitude());
-        lcd.setCursor(0, 1);
-        lcd.print(line);
-
-        snprintf(line, sizeof(line), "Lon:%12.6f    ", gps.longitude());
-        lcd.setCursor(0, 2);
-        lcd.print(line);
-
-        snprintf(line, sizeof(line), "V:%5.1fkmh A:%4.0fm  ", gps.speedKmph(), gps.altitudeMeters());
-        lcd.setCursor(0, 3);
-        lcd.print(line);
-      } else {
-        snprintf(line, sizeof(line), "RX Bytes:%-10lu ", (unsigned long)gps.charsProcessed());
-        lcd.setCursor(0, 1);
-        lcd.print(line);
-        lcd.setCursor(0, 2);
-        lcd.print("Waiting for 3D lock ");
-        lcd.setCursor(0, 3);
-        lcd.print("UART2 9600 8N1      ");
-      }
-    } else
-#endif
-    {
-    // Line 0: Setpoint
+    // Line 0: Motor state and applied PWM
     lcd.setCursor(0, 0);
-    lcd.print("Setpoint: ");
-    lcd.print(motorSetSpeed);
+    lcd.print(motorRunning ? "Motor ON PWM: " : "Motor OFF PWM: ");
+    lcd.print(appliedMotorPWM);
     lcd.print("    "); 
     
     // Line 1: Stopwatch (MM:SS)
@@ -448,10 +319,9 @@ void loop()
     // Line 3: PWM Output
     lcd.setCursor(0, 3);
     lcd.print("PWM Out:  ");
-    lcd.print(motorPWM);
+    lcd.print(appliedMotorPWM);
     lcd.print("    ");
-    }
   }
   
-  driveMotor(motorPWM, true); // Change to 'false' for CCW rotation
+  driveMotor(appliedMotorPWM, true); // Change to 'false' for CCW rotation
 }
