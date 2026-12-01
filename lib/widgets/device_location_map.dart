@@ -310,26 +310,30 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
   Marker _marker(LatLng point, String label, Color color) => Marker(
     point: point,
     width: 124,
-    height: 48,
+    height: 58,
     alignment: Alignment.topCenter,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xFF161522),
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 11, color: Colors.white),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.bottomCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFF161522),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Text(
+                label,
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
             ),
           ),
-        ),
-        Icon(Icons.location_on, size: 28, color: color),
-      ],
+          Icon(Icons.location_on, size: 28, color: color),
+        ],
+      ),
     ),
   );
 }
