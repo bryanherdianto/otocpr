@@ -40,6 +40,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(points().last, const LatLng(-6.33, 106.82));
     expect(find.text('Last known phone location'), findsNothing);
+    expect(find.text('This Device'), findsNWidgets(2));
 
     gps.updates.addError(const LocationServiceDisabledException());
     await tester.pumpAndSettle();

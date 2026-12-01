@@ -291,7 +291,7 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
                         'OtoCPR Unit 1',
                         AppColors.cyan,
                         detail: _message == null
-                            ? 'This phone'
+                            ? 'This Device'
                             : 'Last known phone location',
                       ),
                   ],
@@ -311,7 +311,7 @@ class _DeviceLocationMapState extends State<DeviceLocationMap>
             children: [
               TextButton(
                 onPressed: _focusPhone,
-                child: const Text('This phone'),
+                child: const Text('This Device'),
               ),
               TextButton(
                 onPressed: _showBoth,
