@@ -3,6 +3,11 @@
 #include <LiquidCrystal_I2C.h>
 #include <HX711.h>
 
+#if !defined(OTOCPR_DISABLE_BLE)
+#include "ble_telemetry.h"
+OtoCprBleTelemetry bleTelemetry;
+#endif
+
 // --- Load Cell Pins (HX711) ---
 const int LOADCELL_DOUT_PIN = 19; // Connect to DT
 const int LOADCELL_SCK_PIN = 18;  // Connect to SCK
@@ -161,6 +166,9 @@ void setup()
 
 #endif
 
+#if !defined(OTOCPR_DISABLE_BLE)
+  bleTelemetry.begin();
+#endif
   motorRunStartTime = millis();
 }
 
@@ -280,18 +288,17 @@ void loop()
     
     timeStamp = millis();
     
-    // Output formatted as CSV
-    Serial.print(millis());
-    Serial.print(",");
-    Serial.print(gearBoxoutputSpeedRPM);
-    Serial.print(",");
-    Serial.print(appliedMotorPWM);
-    Serial.print(",");
-    Serial.print(rawEncoderCounts);
-    Serial.print(",");
-    Serial.print(rawFrequencyHz);
-    Serial.print(",");
-    Serial.println(loadCellValue);
+    // Serial and BLE carry the same complete newline-delimited telemetry record.
+    char line[112];
+    const int length = snprintf(line, sizeof(line), "%lu,%.2f,%d,%d,%.2f,%.2f\n",
+                                millis(), gearBoxoutputSpeedRPM, appliedMotorPWM,
+                                rawEncoderCounts, rawFrequencyHz, loadCellValue);
+    if (length > 0 && static_cast<size_t>(length) < sizeof(line)) {
+      Serial.write(reinterpret_cast<const uint8_t *>(line), length);
+#if !defined(OTOCPR_DISABLE_BLE)
+      bleTelemetry.notifyLine(line, length);
+#endif
+    }
     
     // Update LCD
     // Line 0: Motor state and applied PWM

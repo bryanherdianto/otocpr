@@ -39,7 +39,11 @@ class Esp32Telemetry {
   });
 
   factory Esp32Telemetry.initial() {
-    return Esp32Telemetry(timestamp: DateTime.now());
+    return Esp32Telemetry(
+      isConnected: false,
+      deviceStatus: 'Disconnected',
+      timestamp: DateTime.now(),
+    );
   }
 
   Esp32Telemetry copyWith({
@@ -388,3 +392,35 @@ class BleDeviceModel {
   }
 }
 
+/// The six values recorded by the firmware, before any interpretation.
+class FirmwareTelemetrySample {
+  final int timeMs;
+  final double actualRpm;
+  final int pwm;
+  final int encoderCounts;
+  final double frequencyHz;
+  final double loadCellRaw;
+  final DateTime receivedAt;
+  final double? setRpm;
+
+  const FirmwareTelemetrySample({
+    required this.timeMs,
+    required this.actualRpm,
+    required this.pwm,
+    required this.encoderCounts,
+    required this.frequencyHz,
+    required this.loadCellRaw,
+    required this.receivedAt,
+    this.setRpm,
+  });
+
+  Map<String, num> toJson() => {
+    'firmware_ms': timeMs,
+    'actual_rpm': actualRpm,
+    'pwm': pwm,
+    'encoder_counts': encoderCounts,
+    'frequency_hz': frequencyHz,
+    'load_cell_raw': loadCellRaw,
+    'set_rpm': ?setRpm,
+  };
+}

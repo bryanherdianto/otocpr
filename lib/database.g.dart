@@ -582,9 +582,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<double> setRpm = GeneratedColumn<double>(
     'set_rpm',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.double,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _actualRpmMeta = const VerificationMeta(
     'actualRpm',
@@ -644,9 +644,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<double> instantForce = GeneratedColumn<double>(
     'instant_force',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.double,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _peakForceMeta = const VerificationMeta(
     'peakForce',
@@ -655,9 +655,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<double> peakForce = GeneratedColumn<double>(
     'peak_force',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.double,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _positionAngleMeta = const VerificationMeta(
     'positionAngle',
@@ -666,9 +666,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<double> positionAngle = GeneratedColumn<double>(
     'position_angle',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.double,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _directionMeta = const VerificationMeta(
     'direction',
@@ -677,9 +677,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<String> direction = GeneratedColumn<String>(
     'direction',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.string,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _compressionCountMeta = const VerificationMeta(
     'compressionCount',
@@ -688,9 +688,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<int> compressionCount = GeneratedColumn<int>(
     'compression_count',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.int,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _compressionDepthMeta = const VerificationMeta(
     'compressionDepth',
@@ -699,9 +699,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<double> compressionDepth = GeneratedColumn<double>(
     'compression_depth',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.double,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _motorTempMeta = const VerificationMeta(
     'motorTemp',
@@ -710,9 +710,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<double> motorTemp = GeneratedColumn<double>(
     'motor_temp',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.double,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _recoilOkMeta = const VerificationMeta(
     'recoilOk',
@@ -721,9 +721,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<bool> recoilOk = GeneratedColumn<bool>(
     'recoil_ok',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.bool,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
       'CHECK ("recoil_ok" IN (0, 1))',
     ),
@@ -735,9 +735,9 @@ class $TelemetrySamplesTable extends TelemetrySamples
   late final GeneratedColumn<bool> anomalyFlag = GeneratedColumn<bool>(
     'anomaly_flag',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.bool,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
       'CHECK ("anomaly_flag" IN (0, 1))',
     ),
@@ -900,8 +900,6 @@ class $TelemetrySamplesTable extends TelemetrySamples
         _setRpmMeta,
         setRpm.isAcceptableOrUnknown(data['set_rpm']!, _setRpmMeta),
       );
-    } else if (isInserting) {
-      context.missing(_setRpmMeta);
     }
     if (data.containsKey('actual_rpm')) {
       context.handle(
@@ -954,16 +952,12 @@ class $TelemetrySamplesTable extends TelemetrySamples
           _instantForceMeta,
         ),
       );
-    } else if (isInserting) {
-      context.missing(_instantForceMeta);
     }
     if (data.containsKey('peak_force')) {
       context.handle(
         _peakForceMeta,
         peakForce.isAcceptableOrUnknown(data['peak_force']!, _peakForceMeta),
       );
-    } else if (isInserting) {
-      context.missing(_peakForceMeta);
     }
     if (data.containsKey('position_angle')) {
       context.handle(
@@ -973,16 +967,12 @@ class $TelemetrySamplesTable extends TelemetrySamples
           _positionAngleMeta,
         ),
       );
-    } else if (isInserting) {
-      context.missing(_positionAngleMeta);
     }
     if (data.containsKey('direction')) {
       context.handle(
         _directionMeta,
         direction.isAcceptableOrUnknown(data['direction']!, _directionMeta),
       );
-    } else if (isInserting) {
-      context.missing(_directionMeta);
     }
     if (data.containsKey('compression_count')) {
       context.handle(
@@ -992,8 +982,6 @@ class $TelemetrySamplesTable extends TelemetrySamples
           _compressionCountMeta,
         ),
       );
-    } else if (isInserting) {
-      context.missing(_compressionCountMeta);
     }
     if (data.containsKey('compression_depth')) {
       context.handle(
@@ -1003,24 +991,18 @@ class $TelemetrySamplesTable extends TelemetrySamples
           _compressionDepthMeta,
         ),
       );
-    } else if (isInserting) {
-      context.missing(_compressionDepthMeta);
     }
     if (data.containsKey('motor_temp')) {
       context.handle(
         _motorTempMeta,
         motorTemp.isAcceptableOrUnknown(data['motor_temp']!, _motorTempMeta),
       );
-    } else if (isInserting) {
-      context.missing(_motorTempMeta);
     }
     if (data.containsKey('recoil_ok')) {
       context.handle(
         _recoilOkMeta,
         recoilOk.isAcceptableOrUnknown(data['recoil_ok']!, _recoilOkMeta),
       );
-    } else if (isInserting) {
-      context.missing(_recoilOkMeta);
     }
     if (data.containsKey('anomaly_flag')) {
       context.handle(
@@ -1030,8 +1012,6 @@ class $TelemetrySamplesTable extends TelemetrySamples
           _anomalyFlagMeta,
         ),
       );
-    } else if (isInserting) {
-      context.missing(_anomalyFlagMeta);
     }
     if (data.containsKey('gps_fix')) {
       context.handle(
@@ -1107,7 +1087,7 @@ class $TelemetrySamplesTable extends TelemetrySamples
       setRpm: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}set_rpm'],
-      )!,
+      ),
       actualRpm: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}actual_rpm'],
@@ -1131,39 +1111,39 @@ class $TelemetrySamplesTable extends TelemetrySamples
       instantForce: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}instant_force'],
-      )!,
+      ),
       peakForce: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}peak_force'],
-      )!,
+      ),
       positionAngle: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}position_angle'],
-      )!,
+      ),
       direction: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}direction'],
-      )!,
+      ),
       compressionCount: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}compression_count'],
-      )!,
+      ),
       compressionDepth: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}compression_depth'],
-      )!,
+      ),
       motorTemp: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}motor_temp'],
-      )!,
+      ),
       recoilOk: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}recoil_ok'],
-      )!,
+      ),
       anomalyFlag: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}anomaly_flag'],
-      )!,
+      ),
       gpsFix: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}gps_fix'],
@@ -1207,21 +1187,21 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
   final DateTime recordedAt;
   final String source;
   final int firmwareTimeMs;
-  final double setRpm;
+  final double? setRpm;
   final double actualRpm;
   final int pwm;
   final int rawCounts;
   final double freqHz;
   final double loadCellRaw;
-  final double instantForce;
-  final double peakForce;
-  final double positionAngle;
-  final String direction;
-  final int compressionCount;
-  final double compressionDepth;
-  final double motorTemp;
-  final bool recoilOk;
-  final bool anomalyFlag;
+  final double? instantForce;
+  final double? peakForce;
+  final double? positionAngle;
+  final String? direction;
+  final int? compressionCount;
+  final double? compressionDepth;
+  final double? motorTemp;
+  final bool? recoilOk;
+  final bool? anomalyFlag;
   final bool gpsFix;
   final double? latitude;
   final double? longitude;
@@ -1235,21 +1215,21 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
     required this.recordedAt,
     required this.source,
     required this.firmwareTimeMs,
-    required this.setRpm,
+    this.setRpm,
     required this.actualRpm,
     required this.pwm,
     required this.rawCounts,
     required this.freqHz,
     required this.loadCellRaw,
-    required this.instantForce,
-    required this.peakForce,
-    required this.positionAngle,
-    required this.direction,
-    required this.compressionCount,
-    required this.compressionDepth,
-    required this.motorTemp,
-    required this.recoilOk,
-    required this.anomalyFlag,
+    this.instantForce,
+    this.peakForce,
+    this.positionAngle,
+    this.direction,
+    this.compressionCount,
+    this.compressionDepth,
+    this.motorTemp,
+    this.recoilOk,
+    this.anomalyFlag,
     required this.gpsFix,
     this.latitude,
     this.longitude,
@@ -1268,21 +1248,41 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
     map['recorded_at'] = Variable<DateTime>(recordedAt);
     map['source'] = Variable<String>(source);
     map['firmware_time_ms'] = Variable<int>(firmwareTimeMs);
-    map['set_rpm'] = Variable<double>(setRpm);
+    if (!nullToAbsent || setRpm != null) {
+      map['set_rpm'] = Variable<double>(setRpm);
+    }
     map['actual_rpm'] = Variable<double>(actualRpm);
     map['pwm'] = Variable<int>(pwm);
     map['raw_counts'] = Variable<int>(rawCounts);
     map['freq_hz'] = Variable<double>(freqHz);
     map['load_cell_raw'] = Variable<double>(loadCellRaw);
-    map['instant_force'] = Variable<double>(instantForce);
-    map['peak_force'] = Variable<double>(peakForce);
-    map['position_angle'] = Variable<double>(positionAngle);
-    map['direction'] = Variable<String>(direction);
-    map['compression_count'] = Variable<int>(compressionCount);
-    map['compression_depth'] = Variable<double>(compressionDepth);
-    map['motor_temp'] = Variable<double>(motorTemp);
-    map['recoil_ok'] = Variable<bool>(recoilOk);
-    map['anomaly_flag'] = Variable<bool>(anomalyFlag);
+    if (!nullToAbsent || instantForce != null) {
+      map['instant_force'] = Variable<double>(instantForce);
+    }
+    if (!nullToAbsent || peakForce != null) {
+      map['peak_force'] = Variable<double>(peakForce);
+    }
+    if (!nullToAbsent || positionAngle != null) {
+      map['position_angle'] = Variable<double>(positionAngle);
+    }
+    if (!nullToAbsent || direction != null) {
+      map['direction'] = Variable<String>(direction);
+    }
+    if (!nullToAbsent || compressionCount != null) {
+      map['compression_count'] = Variable<int>(compressionCount);
+    }
+    if (!nullToAbsent || compressionDepth != null) {
+      map['compression_depth'] = Variable<double>(compressionDepth);
+    }
+    if (!nullToAbsent || motorTemp != null) {
+      map['motor_temp'] = Variable<double>(motorTemp);
+    }
+    if (!nullToAbsent || recoilOk != null) {
+      map['recoil_ok'] = Variable<bool>(recoilOk);
+    }
+    if (!nullToAbsent || anomalyFlag != null) {
+      map['anomaly_flag'] = Variable<bool>(anomalyFlag);
+    }
     map['gps_fix'] = Variable<bool>(gpsFix);
     if (!nullToAbsent || latitude != null) {
       map['latitude'] = Variable<double>(latitude);
@@ -1314,21 +1314,41 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
       recordedAt: Value(recordedAt),
       source: Value(source),
       firmwareTimeMs: Value(firmwareTimeMs),
-      setRpm: Value(setRpm),
+      setRpm: setRpm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(setRpm),
       actualRpm: Value(actualRpm),
       pwm: Value(pwm),
       rawCounts: Value(rawCounts),
       freqHz: Value(freqHz),
       loadCellRaw: Value(loadCellRaw),
-      instantForce: Value(instantForce),
-      peakForce: Value(peakForce),
-      positionAngle: Value(positionAngle),
-      direction: Value(direction),
-      compressionCount: Value(compressionCount),
-      compressionDepth: Value(compressionDepth),
-      motorTemp: Value(motorTemp),
-      recoilOk: Value(recoilOk),
-      anomalyFlag: Value(anomalyFlag),
+      instantForce: instantForce == null && nullToAbsent
+          ? const Value.absent()
+          : Value(instantForce),
+      peakForce: peakForce == null && nullToAbsent
+          ? const Value.absent()
+          : Value(peakForce),
+      positionAngle: positionAngle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(positionAngle),
+      direction: direction == null && nullToAbsent
+          ? const Value.absent()
+          : Value(direction),
+      compressionCount: compressionCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(compressionCount),
+      compressionDepth: compressionDepth == null && nullToAbsent
+          ? const Value.absent()
+          : Value(compressionDepth),
+      motorTemp: motorTemp == null && nullToAbsent
+          ? const Value.absent()
+          : Value(motorTemp),
+      recoilOk: recoilOk == null && nullToAbsent
+          ? const Value.absent()
+          : Value(recoilOk),
+      anomalyFlag: anomalyFlag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anomalyFlag),
       gpsFix: Value(gpsFix),
       latitude: latitude == null && nullToAbsent
           ? const Value.absent()
@@ -1362,21 +1382,21 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
       recordedAt: serializer.fromJson<DateTime>(json['recordedAt']),
       source: serializer.fromJson<String>(json['source']),
       firmwareTimeMs: serializer.fromJson<int>(json['firmwareTimeMs']),
-      setRpm: serializer.fromJson<double>(json['setRpm']),
+      setRpm: serializer.fromJson<double?>(json['setRpm']),
       actualRpm: serializer.fromJson<double>(json['actualRpm']),
       pwm: serializer.fromJson<int>(json['pwm']),
       rawCounts: serializer.fromJson<int>(json['rawCounts']),
       freqHz: serializer.fromJson<double>(json['freqHz']),
       loadCellRaw: serializer.fromJson<double>(json['loadCellRaw']),
-      instantForce: serializer.fromJson<double>(json['instantForce']),
-      peakForce: serializer.fromJson<double>(json['peakForce']),
-      positionAngle: serializer.fromJson<double>(json['positionAngle']),
-      direction: serializer.fromJson<String>(json['direction']),
-      compressionCount: serializer.fromJson<int>(json['compressionCount']),
-      compressionDepth: serializer.fromJson<double>(json['compressionDepth']),
-      motorTemp: serializer.fromJson<double>(json['motorTemp']),
-      recoilOk: serializer.fromJson<bool>(json['recoilOk']),
-      anomalyFlag: serializer.fromJson<bool>(json['anomalyFlag']),
+      instantForce: serializer.fromJson<double?>(json['instantForce']),
+      peakForce: serializer.fromJson<double?>(json['peakForce']),
+      positionAngle: serializer.fromJson<double?>(json['positionAngle']),
+      direction: serializer.fromJson<String?>(json['direction']),
+      compressionCount: serializer.fromJson<int?>(json['compressionCount']),
+      compressionDepth: serializer.fromJson<double?>(json['compressionDepth']),
+      motorTemp: serializer.fromJson<double?>(json['motorTemp']),
+      recoilOk: serializer.fromJson<bool?>(json['recoilOk']),
+      anomalyFlag: serializer.fromJson<bool?>(json['anomalyFlag']),
       gpsFix: serializer.fromJson<bool>(json['gpsFix']),
       latitude: serializer.fromJson<double?>(json['latitude']),
       longitude: serializer.fromJson<double?>(json['longitude']),
@@ -1395,21 +1415,21 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
       'recordedAt': serializer.toJson<DateTime>(recordedAt),
       'source': serializer.toJson<String>(source),
       'firmwareTimeMs': serializer.toJson<int>(firmwareTimeMs),
-      'setRpm': serializer.toJson<double>(setRpm),
+      'setRpm': serializer.toJson<double?>(setRpm),
       'actualRpm': serializer.toJson<double>(actualRpm),
       'pwm': serializer.toJson<int>(pwm),
       'rawCounts': serializer.toJson<int>(rawCounts),
       'freqHz': serializer.toJson<double>(freqHz),
       'loadCellRaw': serializer.toJson<double>(loadCellRaw),
-      'instantForce': serializer.toJson<double>(instantForce),
-      'peakForce': serializer.toJson<double>(peakForce),
-      'positionAngle': serializer.toJson<double>(positionAngle),
-      'direction': serializer.toJson<String>(direction),
-      'compressionCount': serializer.toJson<int>(compressionCount),
-      'compressionDepth': serializer.toJson<double>(compressionDepth),
-      'motorTemp': serializer.toJson<double>(motorTemp),
-      'recoilOk': serializer.toJson<bool>(recoilOk),
-      'anomalyFlag': serializer.toJson<bool>(anomalyFlag),
+      'instantForce': serializer.toJson<double?>(instantForce),
+      'peakForce': serializer.toJson<double?>(peakForce),
+      'positionAngle': serializer.toJson<double?>(positionAngle),
+      'direction': serializer.toJson<String?>(direction),
+      'compressionCount': serializer.toJson<int?>(compressionCount),
+      'compressionDepth': serializer.toJson<double?>(compressionDepth),
+      'motorTemp': serializer.toJson<double?>(motorTemp),
+      'recoilOk': serializer.toJson<bool?>(recoilOk),
+      'anomalyFlag': serializer.toJson<bool?>(anomalyFlag),
       'gpsFix': serializer.toJson<bool>(gpsFix),
       'latitude': serializer.toJson<double?>(latitude),
       'longitude': serializer.toJson<double?>(longitude),
@@ -1426,21 +1446,21 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
     DateTime? recordedAt,
     String? source,
     int? firmwareTimeMs,
-    double? setRpm,
+    Value<double?> setRpm = const Value.absent(),
     double? actualRpm,
     int? pwm,
     int? rawCounts,
     double? freqHz,
     double? loadCellRaw,
-    double? instantForce,
-    double? peakForce,
-    double? positionAngle,
-    String? direction,
-    int? compressionCount,
-    double? compressionDepth,
-    double? motorTemp,
-    bool? recoilOk,
-    bool? anomalyFlag,
+    Value<double?> instantForce = const Value.absent(),
+    Value<double?> peakForce = const Value.absent(),
+    Value<double?> positionAngle = const Value.absent(),
+    Value<String?> direction = const Value.absent(),
+    Value<int?> compressionCount = const Value.absent(),
+    Value<double?> compressionDepth = const Value.absent(),
+    Value<double?> motorTemp = const Value.absent(),
+    Value<bool?> recoilOk = const Value.absent(),
+    Value<bool?> anomalyFlag = const Value.absent(),
     bool? gpsFix,
     Value<double?> latitude = const Value.absent(),
     Value<double?> longitude = const Value.absent(),
@@ -1454,21 +1474,27 @@ class TelemetrySample extends DataClass implements Insertable<TelemetrySample> {
     recordedAt: recordedAt ?? this.recordedAt,
     source: source ?? this.source,
     firmwareTimeMs: firmwareTimeMs ?? this.firmwareTimeMs,
-    setRpm: setRpm ?? this.setRpm,
+    setRpm: setRpm.present ? setRpm.value : this.setRpm,
     actualRpm: actualRpm ?? this.actualRpm,
     pwm: pwm ?? this.pwm,
     rawCounts: rawCounts ?? this.rawCounts,
     freqHz: freqHz ?? this.freqHz,
     loadCellRaw: loadCellRaw ?? this.loadCellRaw,
-    instantForce: instantForce ?? this.instantForce,
-    peakForce: peakForce ?? this.peakForce,
-    positionAngle: positionAngle ?? this.positionAngle,
-    direction: direction ?? this.direction,
-    compressionCount: compressionCount ?? this.compressionCount,
-    compressionDepth: compressionDepth ?? this.compressionDepth,
-    motorTemp: motorTemp ?? this.motorTemp,
-    recoilOk: recoilOk ?? this.recoilOk,
-    anomalyFlag: anomalyFlag ?? this.anomalyFlag,
+    instantForce: instantForce.present ? instantForce.value : this.instantForce,
+    peakForce: peakForce.present ? peakForce.value : this.peakForce,
+    positionAngle: positionAngle.present
+        ? positionAngle.value
+        : this.positionAngle,
+    direction: direction.present ? direction.value : this.direction,
+    compressionCount: compressionCount.present
+        ? compressionCount.value
+        : this.compressionCount,
+    compressionDepth: compressionDepth.present
+        ? compressionDepth.value
+        : this.compressionDepth,
+    motorTemp: motorTemp.present ? motorTemp.value : this.motorTemp,
+    recoilOk: recoilOk.present ? recoilOk.value : this.recoilOk,
+    anomalyFlag: anomalyFlag.present ? anomalyFlag.value : this.anomalyFlag,
     gpsFix: gpsFix ?? this.gpsFix,
     latitude: latitude.present ? latitude.value : this.latitude,
     longitude: longitude.present ? longitude.value : this.longitude,
@@ -1630,21 +1656,21 @@ class TelemetrySamplesCompanion extends UpdateCompanion<TelemetrySample> {
   final Value<DateTime> recordedAt;
   final Value<String> source;
   final Value<int> firmwareTimeMs;
-  final Value<double> setRpm;
+  final Value<double?> setRpm;
   final Value<double> actualRpm;
   final Value<int> pwm;
   final Value<int> rawCounts;
   final Value<double> freqHz;
   final Value<double> loadCellRaw;
-  final Value<double> instantForce;
-  final Value<double> peakForce;
-  final Value<double> positionAngle;
-  final Value<String> direction;
-  final Value<int> compressionCount;
-  final Value<double> compressionDepth;
-  final Value<double> motorTemp;
-  final Value<bool> recoilOk;
-  final Value<bool> anomalyFlag;
+  final Value<double?> instantForce;
+  final Value<double?> peakForce;
+  final Value<double?> positionAngle;
+  final Value<String?> direction;
+  final Value<int?> compressionCount;
+  final Value<double?> compressionDepth;
+  final Value<double?> motorTemp;
+  final Value<bool?> recoilOk;
+  final Value<bool?> anomalyFlag;
   final Value<bool> gpsFix;
   final Value<double?> latitude;
   final Value<double?> longitude;
@@ -1687,21 +1713,21 @@ class TelemetrySamplesCompanion extends UpdateCompanion<TelemetrySample> {
     this.recordedAt = const Value.absent(),
     required String source,
     required int firmwareTimeMs,
-    required double setRpm,
+    this.setRpm = const Value.absent(),
     required double actualRpm,
     required int pwm,
     required int rawCounts,
     required double freqHz,
     required double loadCellRaw,
-    required double instantForce,
-    required double peakForce,
-    required double positionAngle,
-    required String direction,
-    required int compressionCount,
-    required double compressionDepth,
-    required double motorTemp,
-    required bool recoilOk,
-    required bool anomalyFlag,
+    this.instantForce = const Value.absent(),
+    this.peakForce = const Value.absent(),
+    this.positionAngle = const Value.absent(),
+    this.direction = const Value.absent(),
+    this.compressionCount = const Value.absent(),
+    this.compressionDepth = const Value.absent(),
+    this.motorTemp = const Value.absent(),
+    this.recoilOk = const Value.absent(),
+    this.anomalyFlag = const Value.absent(),
     this.gpsFix = const Value.absent(),
     this.latitude = const Value.absent(),
     this.longitude = const Value.absent(),
@@ -1711,21 +1737,11 @@ class TelemetrySamplesCompanion extends UpdateCompanion<TelemetrySample> {
     this.gpsUtc = const Value.absent(),
   }) : source = Value(source),
        firmwareTimeMs = Value(firmwareTimeMs),
-       setRpm = Value(setRpm),
        actualRpm = Value(actualRpm),
        pwm = Value(pwm),
        rawCounts = Value(rawCounts),
        freqHz = Value(freqHz),
-       loadCellRaw = Value(loadCellRaw),
-       instantForce = Value(instantForce),
-       peakForce = Value(peakForce),
-       positionAngle = Value(positionAngle),
-       direction = Value(direction),
-       compressionCount = Value(compressionCount),
-       compressionDepth = Value(compressionDepth),
-       motorTemp = Value(motorTemp),
-       recoilOk = Value(recoilOk),
-       anomalyFlag = Value(anomalyFlag);
+       loadCellRaw = Value(loadCellRaw);
   static Insertable<TelemetrySample> custom({
     Expression<int>? id,
     Expression<int>? sessionId,
@@ -1792,21 +1808,21 @@ class TelemetrySamplesCompanion extends UpdateCompanion<TelemetrySample> {
     Value<DateTime>? recordedAt,
     Value<String>? source,
     Value<int>? firmwareTimeMs,
-    Value<double>? setRpm,
+    Value<double?>? setRpm,
     Value<double>? actualRpm,
     Value<int>? pwm,
     Value<int>? rawCounts,
     Value<double>? freqHz,
     Value<double>? loadCellRaw,
-    Value<double>? instantForce,
-    Value<double>? peakForce,
-    Value<double>? positionAngle,
-    Value<String>? direction,
-    Value<int>? compressionCount,
-    Value<double>? compressionDepth,
-    Value<double>? motorTemp,
-    Value<bool>? recoilOk,
-    Value<bool>? anomalyFlag,
+    Value<double?>? instantForce,
+    Value<double?>? peakForce,
+    Value<double?>? positionAngle,
+    Value<String?>? direction,
+    Value<int?>? compressionCount,
+    Value<double?>? compressionDepth,
+    Value<double?>? motorTemp,
+    Value<bool?>? recoilOk,
+    Value<bool?>? anomalyFlag,
     Value<bool>? gpsFix,
     Value<double?>? latitude,
     Value<double?>? longitude,
@@ -3190,21 +3206,21 @@ typedef $$TelemetrySamplesTableCreateCompanionBuilder =
       Value<DateTime> recordedAt,
       required String source,
       required int firmwareTimeMs,
-      required double setRpm,
+      Value<double?> setRpm,
       required double actualRpm,
       required int pwm,
       required int rawCounts,
       required double freqHz,
       required double loadCellRaw,
-      required double instantForce,
-      required double peakForce,
-      required double positionAngle,
-      required String direction,
-      required int compressionCount,
-      required double compressionDepth,
-      required double motorTemp,
-      required bool recoilOk,
-      required bool anomalyFlag,
+      Value<double?> instantForce,
+      Value<double?> peakForce,
+      Value<double?> positionAngle,
+      Value<String?> direction,
+      Value<int?> compressionCount,
+      Value<double?> compressionDepth,
+      Value<double?> motorTemp,
+      Value<bool?> recoilOk,
+      Value<bool?> anomalyFlag,
       Value<bool> gpsFix,
       Value<double?> latitude,
       Value<double?> longitude,
@@ -3220,21 +3236,21 @@ typedef $$TelemetrySamplesTableUpdateCompanionBuilder =
       Value<DateTime> recordedAt,
       Value<String> source,
       Value<int> firmwareTimeMs,
-      Value<double> setRpm,
+      Value<double?> setRpm,
       Value<double> actualRpm,
       Value<int> pwm,
       Value<int> rawCounts,
       Value<double> freqHz,
       Value<double> loadCellRaw,
-      Value<double> instantForce,
-      Value<double> peakForce,
-      Value<double> positionAngle,
-      Value<String> direction,
-      Value<int> compressionCount,
-      Value<double> compressionDepth,
-      Value<double> motorTemp,
-      Value<bool> recoilOk,
-      Value<bool> anomalyFlag,
+      Value<double?> instantForce,
+      Value<double?> peakForce,
+      Value<double?> positionAngle,
+      Value<String?> direction,
+      Value<int?> compressionCount,
+      Value<double?> compressionDepth,
+      Value<double?> motorTemp,
+      Value<bool?> recoilOk,
+      Value<bool?> anomalyFlag,
       Value<bool> gpsFix,
       Value<double?> latitude,
       Value<double?> longitude,
@@ -3763,21 +3779,21 @@ class $$TelemetrySamplesTableTableManager
                 Value<DateTime> recordedAt = const Value.absent(),
                 Value<String> source = const Value.absent(),
                 Value<int> firmwareTimeMs = const Value.absent(),
-                Value<double> setRpm = const Value.absent(),
+                Value<double?> setRpm = const Value.absent(),
                 Value<double> actualRpm = const Value.absent(),
                 Value<int> pwm = const Value.absent(),
                 Value<int> rawCounts = const Value.absent(),
                 Value<double> freqHz = const Value.absent(),
                 Value<double> loadCellRaw = const Value.absent(),
-                Value<double> instantForce = const Value.absent(),
-                Value<double> peakForce = const Value.absent(),
-                Value<double> positionAngle = const Value.absent(),
-                Value<String> direction = const Value.absent(),
-                Value<int> compressionCount = const Value.absent(),
-                Value<double> compressionDepth = const Value.absent(),
-                Value<double> motorTemp = const Value.absent(),
-                Value<bool> recoilOk = const Value.absent(),
-                Value<bool> anomalyFlag = const Value.absent(),
+                Value<double?> instantForce = const Value.absent(),
+                Value<double?> peakForce = const Value.absent(),
+                Value<double?> positionAngle = const Value.absent(),
+                Value<String?> direction = const Value.absent(),
+                Value<int?> compressionCount = const Value.absent(),
+                Value<double?> compressionDepth = const Value.absent(),
+                Value<double?> motorTemp = const Value.absent(),
+                Value<bool?> recoilOk = const Value.absent(),
+                Value<bool?> anomalyFlag = const Value.absent(),
                 Value<bool> gpsFix = const Value.absent(),
                 Value<double?> latitude = const Value.absent(),
                 Value<double?> longitude = const Value.absent(),
@@ -3821,21 +3837,21 @@ class $$TelemetrySamplesTableTableManager
                 Value<DateTime> recordedAt = const Value.absent(),
                 required String source,
                 required int firmwareTimeMs,
-                required double setRpm,
+                Value<double?> setRpm = const Value.absent(),
                 required double actualRpm,
                 required int pwm,
                 required int rawCounts,
                 required double freqHz,
                 required double loadCellRaw,
-                required double instantForce,
-                required double peakForce,
-                required double positionAngle,
-                required String direction,
-                required int compressionCount,
-                required double compressionDepth,
-                required double motorTemp,
-                required bool recoilOk,
-                required bool anomalyFlag,
+                Value<double?> instantForce = const Value.absent(),
+                Value<double?> peakForce = const Value.absent(),
+                Value<double?> positionAngle = const Value.absent(),
+                Value<String?> direction = const Value.absent(),
+                Value<int?> compressionCount = const Value.absent(),
+                Value<double?> compressionDepth = const Value.absent(),
+                Value<double?> motorTemp = const Value.absent(),
+                Value<bool?> recoilOk = const Value.absent(),
+                Value<bool?> anomalyFlag = const Value.absent(),
                 Value<bool> gpsFix = const Value.absent(),
                 Value<double?> latitude = const Value.absent(),
                 Value<double?> longitude = const Value.absent(),

@@ -28,21 +28,21 @@ class TelemetrySamples extends Table {
   DateTimeColumn get recordedAt => dateTime().withDefault(currentDateAndTime)();
   TextColumn get source => text()();
   IntColumn get firmwareTimeMs => integer()();
-  RealColumn get setRpm => real()();
+  RealColumn get setRpm => real().nullable()();
   RealColumn get actualRpm => real()();
   IntColumn get pwm => integer()();
   IntColumn get rawCounts => integer()();
   RealColumn get freqHz => real()();
   RealColumn get loadCellRaw => real()();
-  RealColumn get instantForce => real()();
-  RealColumn get peakForce => real()();
-  RealColumn get positionAngle => real()();
-  TextColumn get direction => text()();
-  IntColumn get compressionCount => integer()();
-  RealColumn get compressionDepth => real()();
-  RealColumn get motorTemp => real()();
-  BoolColumn get recoilOk => boolean()();
-  BoolColumn get anomalyFlag => boolean()();
+  RealColumn get instantForce => real().nullable()();
+  RealColumn get peakForce => real().nullable()();
+  RealColumn get positionAngle => real().nullable()();
+  TextColumn get direction => text().nullable()();
+  IntColumn get compressionCount => integer().nullable()();
+  RealColumn get compressionDepth => real().nullable()();
+  RealColumn get motorTemp => real().nullable()();
+  BoolColumn get recoilOk => boolean().nullable()();
+  BoolColumn get anomalyFlag => boolean().nullable()();
   BoolColumn get gpsFix => boolean().withDefault(const Constant(false))();
   RealColumn get latitude => real().nullable()();
   RealColumn get longitude => real().nullable()();
@@ -78,11 +78,16 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await transaction(() => m.alterTable(TableMigration(telemetrySamples)));
+          }
+        },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
         },

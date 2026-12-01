@@ -17,7 +17,7 @@ OUTPUT_FILE = 'motor_data_log.csv'
 WOKWI_RFC2217_URL = 'rfc2217://localhost:4000?ign_set_control'
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Log Auto-CPR + NEO-6M GPS telemetry CSV from ESP32 or Wokwi.")
+    parser = argparse.ArgumentParser(description="Log OtoCPR telemetry CSV from ESP32 or Wokwi.")
     parser.add_argument('--port', default=SERIAL_PORT, help='Serial port (e.g. COM3) or pyserial URL')
     parser.add_argument('--wokwi', action='store_true', help='Connect to Wokwi VS Code RFC2217 server (localhost:4000)')
     parser.add_argument('--baud', type=int, default=BAUD_RATE, help='Baud rate (default: 115200)')

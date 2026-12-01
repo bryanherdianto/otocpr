@@ -16,11 +16,34 @@ class _TelemetryAiScreenState extends State<TelemetryAiScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final repo = TelemetryRepository.instance;
+    return ValueListenableBuilder(
+      valueListenable: repo.firmwareSampleNotifier,
+      builder: (context, sample, _) => sample?.setRpm == null
+          ? const Scaffold(
+              backgroundColor: AppColors.background,
+              body: SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'AI diagnostics are unavailable for this firmware.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : _buildDiagnostics(repo),
+    );
+  }
+
+  Widget _buildDiagnostics(TelemetryRepository repo) {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: ValueListenableBuilder(
-          valueListenable: TelemetryRepository.instance.aiDiagnosticsNotifier,
+          valueListenable: repo.aiDiagnosticsNotifier,
           builder: (context, ai, _) {
             return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
