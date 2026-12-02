@@ -5,56 +5,55 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import '../database.dart';
 import '../models/telemetry_models.dart';
+import 'motor_controls.dart';
+import 'otocpr_ble.dart';
 import 'wokwi_tcp_client.dart';
 
-/// Connection status states for the ESP32 carrier hub adhering to standard IoT recommendations
 enum Esp32ConnectionStatus {
   disconnected,
-  searching, // Phase 2: Handshake step 1 ("Searching for [Device]...")
-  connecting, // Phase 2: Handshake step 2 ("Connecting...")
-  connected, // Phase 2: Active ("Connected")
-  timeout, // Safety Fallback: 5-10s timeout ("Could not find [Device]. Make sure it is powered on.")
+  connecting,
+  connected,
+  disconnecting,
 }
 
-/// Central Telemetry Repository for OtoCPR.
-/// Acts as the single source of truth for ESP32 hardware telemetry,
-/// GPS navigation module data, Edge AI diagnostics, and machine logs.
-///
-/// Implements the standard hybrid two-phase BLE flow:
-/// - Phase 1: Guided Discovery (Filtered by Service UUID, Proximity RSSI sorting, Friendly labels, QR/NFC bypass)
-/// - Phase 2: Daily Use (1-Tap direct reconnect to cached peripheral, transparent state handshake)
-/// - Safety Fallback: 5-10s scan timeout with clear warning & [Scan for New Device] CTA
+/// Receives and records firmware telemetry for the app.
 class TelemetryRepository {
   TelemetryRepository._() {
-    _wokwiLineSub = _wokwiClient.lines.listen(ingestFirmwareCsvLine);
-    _wokwiStateSub = _wokwiClient.connectionState.listen((connected) {
-      if (connected) {
-        telemetrySourceNotifier.value =
-            'Wokwi RFC2217 (${_wokwiClient.endpoint})';
-      } else {
-        if (_bleLineSub == null) {
-          telemetrySourceNotifier.value = 'Internal Demo Sim';
-        }
-        unawaited(_finalizeActiveSession());
+    _wokwiLineSub = _wokwiClient.lines.listen((line) {
+      if (_activeDeviceId == wokwiDeviceId &&
+          connectionStatus != Esp32ConnectionStatus.disconnecting) {
+        ingestFirmwareCsvLine(line);
       }
     });
-    _startLiveSimulation();
+    _wokwiStateSub = _wokwiClient.connectionState.listen((connected) {
+      if (!connected &&
+          _activeDeviceId == wokwiDeviceId &&
+          connectionStatus != Esp32ConnectionStatus.disconnecting &&
+          !_wokwiClient.isConnected) {
+        unawaited(disconnectEsp32(message: 'Wokwi disconnected.'));
+      }
+    });
   }
   static final TelemetryRepository instance = TelemetryRepository._();
 
-  static const String otoCprServiceUuid = '4FAFC201-1FB5-459E-8FCC-C5C9C331914B';
-  static const String otoCprTxCharacteristicUuid =
-      'BEB5483E-36E1-4688-B7F5-EA07361B26A8';
   static const String wokwiDeviceId = '127.0.0.1:4000';
 
-  Timer? _liveStreamTimer;
-  Timer? _handshakeTimer;
+  Timer? _streamTimer;
+  Timer? _scanTimer;
   Timer? _flushTimer;
-  final math.Random _random = math.Random();
+  int _scanAttempt = 0;
+  String? _activeDeviceId;
+  final _ble = OtoCprBle();
+  late final motorControls = MotorControls(
+    _ble.writeMotor,
+    (message) => unawaited(disconnectEsp32(message: message)),
+  );
   final WokwiTcpClient _wokwiClient = WokwiTcpClient();
+  Future<bool>? _wokwiConnection;
   StreamSubscription<String>? _wokwiLineSub;
   StreamSubscription<bool>? _wokwiStateSub;
-  StreamSubscription<String>? _bleLineSub;
+  StreamSubscription<List<int>>? _bleLineSub;
+  StreamSubscription<BleDeviceModel>? _scanSub;
   AppDatabase? _db;
   final List<_PendingSampleRecord> _pendingSamples = [];
   final List<_PendingLogRecord> _pendingLogs = [];
@@ -96,32 +95,31 @@ class TelemetryRepository {
   List<_MetricSample> get _directionHist => _directionHistory ??= [];
 
   // Reactive state notifiers
-  final ValueNotifier<Esp32Telemetry> esp32Notifier = ValueNotifier(Esp32Telemetry.initial());
-  final ValueNotifier<AiDiagnosticsData> aiDiagnosticsNotifier = ValueNotifier(AiDiagnosticsData.initial());
-  final ValueNotifier<DeviceLocationData> locationNotifier = ValueNotifier(const DeviceLocationData());
-  final ValueNotifier<List<TelemetryLogItem>> logsNotifier = ValueNotifier(_initialLogs);
+  final ValueNotifier<Esp32Telemetry> esp32Notifier = ValueNotifier(
+    Esp32Telemetry.initial(),
+  );
+  final ValueNotifier<AiDiagnosticsData> aiDiagnosticsNotifier = ValueNotifier(
+    AiDiagnosticsData.initial(),
+  );
+  final ValueNotifier<DeviceLocationData> locationNotifier = ValueNotifier(
+    const DeviceLocationData(),
+  );
+  final ValueNotifier<List<TelemetryLogItem>> logsNotifier = ValueNotifier([]);
   final ValueNotifier<Esp32ConnectionStatus> connectionStatusNotifier =
-      ValueNotifier(Esp32ConnectionStatus.connected);
-  final ValueNotifier<String> telemetrySourceNotifier =
-      ValueNotifier<String>('Internal Demo Sim');
+      ValueNotifier(Esp32ConnectionStatus.disconnected);
+  final ValueNotifier<String> telemetrySourceNotifier = ValueNotifier<String>(
+    'Disconnected',
+  );
   final ValueNotifier<int> persistedSampleCountNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> persistedLogCountNotifier = ValueNotifier<int>(0);
-  final ValueNotifier<int> persistedSessionCountNotifier = ValueNotifier<int>(0);
-
-  // BLE Two-Phase State Notifiers
-  final ValueNotifier<BleDeviceModel?> pairedDeviceNotifier = ValueNotifier<BleDeviceModel?>(
-    const BleDeviceModel(
-      id: '24:DC:C3:A8:14:02',
-      name: 'OtoCPR Unit 01',
-      rssi: -54,
-      serviceUuid: otoCprServiceUuid,
-      isPaired: true,
-    ),
+  final ValueNotifier<int> persistedSessionCountNotifier = ValueNotifier<int>(
+    0,
   );
-  final ValueNotifier<List<BleDeviceModel>> discoveredDevicesNotifier =
-      ValueNotifier<List<BleDeviceModel>>([]);
-  final ValueNotifier<bool> isScanningDiscoveryNotifier = ValueNotifier<bool>(false);
-  final ValueNotifier<String> connectionFeedbackNotifier = ValueNotifier<String>('Connected');
+
+  final firmwareSampleNotifier = ValueNotifier<FirmwareTelemetrySample?>(null);
+  final discoveredDevicesNotifier = ValueNotifier<List<BleDeviceModel>>([]);
+  final isScanningDiscoveryNotifier = ValueNotifier(false);
+  final connectionFeedbackNotifier = ValueNotifier('No device connected.');
 
   // Convenient Getters for snapshot values
   Esp32Telemetry get esp32 => esp32Notifier.value;
@@ -138,7 +136,6 @@ class TelemetryRepository {
   int get persistedLogCount => persistedLogCountNotifier.value;
   int get persistedSessionCount => persistedSessionCountNotifier.value;
   String get telemetrySource => telemetrySourceNotifier.value;
-  BleDeviceModel? get pairedDevice => pairedDeviceNotifier.value;
 
   // Mutation / Integration hooks
   void updateEsp32(Esp32Telemetry data) {
@@ -188,101 +185,278 @@ class TelemetryRepository {
         : updated;
   }
 
-  // =========================================================================
-  // UNIFIED FIRMWARE CSV PARSER (WOKWI TCP :4000 & REAL ESP32 BLE NOTIFY)
-  // =========================================================================
+  bool get canUseBluetooth => _ble.isSupported;
 
-  /// Connects directly to the Wokwi Simulator RFC2217 TCP server (`127.0.0.1:4000`).
-  /// Returns `true` if the Wokwi simulation stream was reached.
+  Future<void> startDiscoveryScan() async {
+    if (isScanningDiscoveryNotifier.value ||
+        connectionStatus == Esp32ConnectionStatus.connecting ||
+        connectionStatus == Esp32ConnectionStatus.disconnecting ||
+        _activeDeviceId != null) {
+      return;
+    }
+    isScanningDiscoveryNotifier.value = true;
+    discoveredDevicesNotifier.value = [];
+    final scan = ++_scanAttempt;
+    void finish(String message) {
+      if (scan != _scanAttempt) return;
+      connectionFeedbackNotifier.value = message;
+      stopDiscoveryScan();
+    }
+
+    try {
+      connectionFeedbackNotifier.value = 'Allow Bluetooth permissions to scan.';
+      await _ble.prepareScan();
+      if (scan != _scanAttempt) return;
+      connectionFeedbackNotifier.value = 'Scanning for OtoCPR devices…';
+      final found = <String, BleDeviceModel>{};
+      _scanSub = _ble.scan().listen(
+        (device) {
+          if (scan != _scanAttempt) return;
+          found[device.id] = device;
+          discoveredDevicesNotifier.value = found.values.toList()
+            ..sort((a, b) => b.rssi.compareTo(a.rssi));
+        },
+        onError: (Object error) =>
+            finish('Bluetooth scan failed. Turn Bluetooth on and try again.'),
+      );
+      _scanTimer = Timer(
+        const Duration(seconds: 8),
+        () => finish(
+          found.isEmpty
+              ? 'No OtoCPR device found. Turn on the ESP32 and scan again.'
+              : 'Select your OtoCPR device.',
+        ),
+      );
+    } on BleTelemetryException catch (error) {
+      finish(error.message);
+    } catch (_) {
+      finish('Bluetooth is unavailable. Check permissions and try again.');
+    }
+  }
+
+  void stopDiscoveryScan() {
+    ++_scanAttempt;
+    _scanTimer?.cancel();
+    unawaited(_scanSub?.cancel());
+    _scanSub = null;
+    isScanningDiscoveryNotifier.value = false;
+  }
+
+  Future<void> pairAndConnect(BleDeviceModel device) async {
+    if (_activeDeviceId != null ||
+        connectionStatus == Esp32ConnectionStatus.disconnecting) {
+      return;
+    }
+    stopDiscoveryScan();
+    _beginStream(
+      device.id,
+      'Bluetooth LE · ${device.name}',
+      'Pair with code ${OtoCprBle.pairingCode} if Android asks. Waiting for telemetry…',
+    );
+    attachBleCharacteristicStream(
+      _ble.connect(device.id, onMotorAvailable: motorControls.connect),
+    );
+  }
+
   Future<bool> connectToWokwi({
     String host = '127.0.0.1',
     int port = 4000,
-    bool selectAsPairedDevice = true,
   }) async {
-    await _finalizeActiveSession();
-    _handshakeTimer?.cancel();
-    connectionStatusNotifier.value = Esp32ConnectionStatus.searching;
-    connectionFeedbackNotifier.value =
-        'Connecting to Wokwi Simulator ($host:$port)...';
-
-    final ok = await _wokwiClient.connect(host: host, port: port);
-    if (!ok) {
-      connectionStatusNotifier.value = Esp32ConnectionStatus.timeout;
-      connectionFeedbackNotifier.value =
-          'Could not reach Wokwi on $host:$port. Start the Wokwi simulator in VS Code first.';
+    if (_activeDeviceId != null ||
+        connectionStatus == Esp32ConnectionStatus.disconnecting) {
       return false;
     }
-
-    if (selectAsPairedDevice) {
-      pairedDeviceNotifier.value = const BleDeviceModel(
-        id: wokwiDeviceId,
-        name: 'OtoCPR Wokwi Simulator',
-        rssi: -38,
-        serviceUuid: otoCprServiceUuid,
-        isPaired: true,
-      );
-    }
-
-    connectionStatusNotifier.value = Esp32ConnectionStatus.connected;
-    connectionFeedbackNotifier.value =
-        'Connected (${_wokwiClient.endpoint})';
-    telemetrySourceNotifier.value =
-        'Wokwi RFC2217 (${_wokwiClient.endpoint})';
-    esp32Notifier.value = esp32.copyWith(
-      isConnected: true,
-      deviceStatus: 'Connected',
-      timestamp: DateTime.now(),
+    stopDiscoveryScan();
+    _beginStream(
+      wokwiDeviceId,
+      'Wokwi RFC2217 ($host:$port)',
+      'Connecting to Wokwi…',
     );
+    final pending = _wokwiClient.connect(host: host, port: port);
+    _wokwiConnection = pending;
+    final connected = await pending;
+    if (!identical(pending, _wokwiConnection)) return false;
+    _wokwiConnection = null;
+    if (!connected) {
+      await disconnectEsp32(
+        message: 'Could not reach Wokwi. Start the simulator and try again.',
+      );
+      return false;
+    }
+    telemetrySourceNotifier.value = 'Wokwi RFC2217 (${_wokwiClient.endpoint})';
+    if (!isConnected) {
+      connectionFeedbackNotifier.value =
+          'Wokwi connected. Waiting for telemetry…';
+    }
     return true;
   }
 
-  /// Disconnects the Wokwi TCP stream and reverts to internal demo or standby.
-  Future<void> disconnectWokwi({bool resumeDemoSim = true}) async {
+  void _beginStream(String deviceId, String source, String feedback) {
+    _activeDeviceId = deviceId;
+    motorControls.disconnect();
+    _lastEspLogAt = null;
+    _lastAiLogAt = null;
+    _lastLoggedGpsFix = null;
+    firmwareSampleNotifier.value = null;
+    telemetrySourceNotifier.value = source;
+    connectionFeedbackNotifier.value = feedback;
+    connectionStatusNotifier.value = Esp32ConnectionStatus.connecting;
+    _streamTimer = Timer(const Duration(seconds: 45), () {
+      unawaited(
+        disconnectEsp32(
+          message:
+              'No telemetry received. Check pairing and the ESP32, then try again.',
+        ),
+      );
+    });
+  }
+
+  /// Reads newline-terminated CSV even when notifications split a record.
+  void attachBleCharacteristicStream(Stream<List<int>> rawBleStream) {
+    unawaited(_bleLineSub?.cancel());
+    var buffer = '';
+    var overflow = false;
+    _bleLineSub = rawBleStream.listen(
+      (bytes) {
+        for (final byte in bytes) {
+          if (byte == 10) {
+            if (!overflow) ingestFirmwareCsvLine(buffer);
+            buffer = '';
+            overflow = false;
+          } else if (!overflow) {
+            if (buffer.length == 256) {
+              overflow = true;
+            } else {
+              buffer += String.fromCharCode(byte);
+            }
+          }
+        }
+      },
+      onError: (Object error) {
+        final message = error is BleTelemetryException
+            ? error.message
+            : 'Bluetooth connection failed. Check pairing and scan again.';
+        unawaited(disconnectEsp32(message: message));
+      },
+      onDone: () {
+        unawaited(
+          disconnectEsp32(
+            message: 'Bluetooth telemetry ended. Scan to reconnect.',
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> disconnectEsp32({
+    String message = 'No device connected.',
+  }) async {
+    if (connectionStatus == Esp32ConnectionStatus.disconnecting) return;
+    connectionStatusNotifier.value = Esp32ConnectionStatus.disconnecting;
+    motorControls.disconnect();
+    stopDiscoveryScan();
+    _streamTimer?.cancel();
+    final bleLines = _bleLineSub;
+    _bleLineSub = null;
+    final pendingWokwi = _wokwiConnection;
+    _wokwiConnection = null;
+    await bleLines?.cancel();
+    await pendingWokwi;
     await _wokwiClient.disconnect();
     await _finalizeActiveSession();
-    if (_bleLineSub == null) {
-      telemetrySourceNotifier.value = 'Internal Demo Sim';
-      if (resumeDemoSim && isConnected) {
-        _startLiveSimulation();
+    _activeDeviceId = null;
+    telemetrySourceNotifier.value = 'Disconnected';
+    connectionFeedbackNotifier.value = message;
+    connectionStatusNotifier.value = Esp32ConnectionStatus.disconnected;
+    esp32Notifier.value = esp32.copyWith(
+      isConnected: false,
+      deviceStatus: 'Disconnected',
+    );
+  }
+
+  void _publishFirmwareSample(FirmwareTelemetrySample sample) {
+    firmwareSampleNotifier.value = sample;
+    if (_activeDeviceId == null ||
+        connectionStatus == Esp32ConnectionStatus.disconnecting) {
+      return;
+    }
+    motorControls.observePwm(sample.pwm);
+    if (!isConnected) {
+      esp32Notifier.value = esp32.copyWith(
+        isConnected: true,
+        deviceStatus: 'Connected',
+      );
+      connectionFeedbackNotifier.value = 'Receiving live telemetry.';
+      connectionStatusNotifier.value = Esp32ConnectionStatus.connected;
+    }
+    _streamTimer?.cancel();
+    _streamTimer = Timer(const Duration(seconds: 8), () {
+      unawaited(
+        disconnectEsp32(
+          message: 'Telemetry paused. Check the device and reconnect.',
+        ),
+      );
+    });
+  }
+
+  void _ingestRawSample(FirmwareTelemetrySample sample) {
+    final now = sample.receivedAt;
+    if (_db != null) {
+      _pendingSamples.add(
+        _PendingSampleRecord(
+          recordedAt: now,
+          source: telemetrySource,
+          firmwareTimeMs: sample.timeMs,
+          actualRpm: sample.actualRpm,
+          pwm: sample.pwm,
+          rawCounts: sample.encoderCounts,
+          freqHz: sample.frequencyHz,
+          loadCellRaw: sample.loadCellRaw,
+        ),
+      );
+    }
+
+    if (_lastEspLogAt == null ||
+        now.difference(_lastEspLogAt!) >= const Duration(seconds: 5)) {
+      _lastEspLogAt = now;
+      final seq = (_liveLogSeq ?? 0) + 1;
+      _liveLogSeq = seq;
+      final json = const JsonEncoder.withIndent('  ').convert({
+        'timestamp': now.toUtc().toIso8601String(),
+        'source': telemetrySource,
+        ...sample.toJson(),
+      });
+      final timeLabel = now.toIso8601String().substring(11, 19);
+      final item = TelemetryLogItem(
+        name: 'L${seq.toString().padLeft(4, '0')}_esp32.json',
+        time: timeLabel,
+        size: '${(utf8.encode(json).length / 1024).toStringAsFixed(1)} KB',
+        status: 'Recorded',
+        isDerate: false,
+        category: 'ESP32',
+        preview: json,
+        fullJson: json,
+      );
+      addLog(item);
+      if (_db != null) {
+        _pendingLogs.add(
+          _PendingLogRecord(
+            item: item,
+            source: telemetrySource,
+            createdAt: now,
+          ),
+        );
       }
     }
-  }
 
-  /// Attaches a real wireless BLE GATT Notification byte stream from the physical
-  /// ESP32 (`OtoCprBleTelemetry`, Characteristic UUID `BEB5483E-...`).
-  /// Feeds the exact same `ingestFirmwareCsvLine` parser used by Wokwi.
-  void attachBleCharacteristicStream(Stream<List<int>> rawBleStream) {
-    _bleLineSub?.cancel();
-    _wokwiClient.disconnect();
-    telemetrySourceNotifier.value =
-        'BLE GATT Notify ($otoCprTxCharacteristicUuid)';
-    _bleLineSub = rawBleStream
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .transform(const LineSplitter())
-        .listen(
-          ingestFirmwareCsvLine,
-          onDone: () {
-            _bleLineSub = null;
-            telemetrySourceNotifier.value = 'Internal Demo Sim';
-            unawaited(_finalizeActiveSession());
-          },
-        );
-  }
-
-  /// Detaches an active wireless BLE notification stream.
-  Future<void> detachBleCharacteristicStream() async {
-    await _bleLineSub?.cancel();
-    _bleLineSub = null;
-    await _finalizeActiveSession();
-    if (!_wokwiClient.isConnected) {
-      telemetrySourceNotifier.value = 'Internal Demo Sim';
+    if (_db != null) {
+      _scheduleFlush(
+        immediate: _pendingSamples.length >= _sampleFlushBatchSize,
+      );
     }
   }
 
-  /// Parses a single CSV telemetry line emitted by `Firmware/src/main.cpp`:
-  /// `Time(ms),Set_RPM,Actual_RPM,PWM,Raw_Counts,Freq_Hz,LoadCell[,GPS_Fix,Latitude,Longitude,Satellites,Speed_kmh,Altitude_m,GPS_UTC]`
-  ///
-  /// Used identically by both Wokwi TCP (`:4000`) and wireless BLE notifications.
+  /// Accepts the current six-column CSV and older Wokwi records with a set RPM and optional GPS.
   bool ingestFirmwareCsvLine(String rawLine) {
     final line = rawLine.trim();
     if (line.isEmpty ||
@@ -292,19 +466,55 @@ class TelemetryRepository {
       return false;
     }
 
-    final parts = line.split(',');
-    if (parts.length < 7) return false;
+    final parts = line.split(',').map((part) => part.trim()).toList();
+    if (parts.length != 6 &&
+        parts.length != 7 &&
+        parts.length != 13 &&
+        parts.length != 14) {
+      return false;
+    }
 
-    final timeMs = int.tryParse(parts[0].trim());
-    if (timeMs == null) return false;
+    final isRaw = parts.length == 6;
+    final offset = isRaw ? 0 : 1;
+    final timeMs = int.tryParse(parts[0]);
+    final setRpm = isRaw ? null : double.tryParse(parts[1]);
+    final actualRpm = double.tryParse(parts[1 + offset]);
+    final pwm = int.tryParse(parts[2 + offset]);
+    final rawCounts = int.tryParse(parts[3 + offset]);
+    final freqHz = double.tryParse(parts[4 + offset]);
+    final loadCellRaw = double.tryParse(parts[5 + offset]);
+    if (timeMs == null ||
+        timeMs < 0 ||
+        (!isRaw && (setRpm == null || !setRpm.isFinite)) ||
+        actualRpm == null ||
+        !actualRpm.isFinite ||
+        pwm == null ||
+        pwm < 0 ||
+        pwm > 255 ||
+        rawCounts == null ||
+        freqHz == null ||
+        !freqHz.isFinite ||
+        loadCellRaw == null ||
+        !loadCellRaw.isFinite) {
+      return false;
+    }
 
     final now = DateTime.now();
-    final setRpm = double.tryParse(parts[1].trim()) ?? 100.0;
-    final actualRpm = double.tryParse(parts[2].trim()) ?? 0.0;
-    final pwm = int.tryParse(parts[3].trim()) ?? 0;
-    final rawCounts = int.tryParse(parts[4].trim()) ?? 0;
-    final freqHz = double.tryParse(parts[5].trim()) ?? 0.0;
-    final loadCellRaw = double.tryParse(parts[6].trim()) ?? 0.0;
+    final sample = FirmwareTelemetrySample(
+      timeMs: timeMs,
+      actualRpm: actualRpm,
+      pwm: pwm,
+      encoderCounts: rawCounts,
+      frequencyHz: freqHz,
+      loadCellRaw: loadCellRaw,
+      receivedAt: now,
+      setRpm: setRpm,
+    );
+    _publishFirmwareSample(sample);
+    if (setRpm == null) {
+      _ingestRawSample(sample);
+      return true;
+    }
 
     // If the user spins the encoder in Wokwi (or on real hardware), use actualRpm;
     // otherwise when PWM is active in Wokwi without encoder clicks, reflect setRpm.
@@ -330,8 +540,7 @@ class TelemetryRepository {
     _lastAngleDeg = nextAngle;
 
     final nextPeak = math.max(esp32.peakForce, forceN);
-    final nextCount =
-        esp32.compressionCount + (completedTurn ? 1 : 0);
+    final nextCount = esp32.compressionCount + (completedTurn ? 1 : 0);
 
     final roundedForce = double.parse(forceN.toStringAsFixed(1));
     final roundedPeak = double.parse(nextPeak.toStringAsFixed(1));
@@ -773,7 +982,7 @@ class TelemetryRepository {
             : logsToWrite.first.createdAt;
         _activeSessionId = await db.createSession(
           source: firstSource,
-          deviceId: pairedDevice?.id ?? wokwiDeviceId,
+          deviceId: _activeDeviceId ?? wokwiDeviceId,
           startedAt: startedAt,
         );
         _activeSessionSampleCount = 0;
@@ -791,21 +1000,21 @@ class TelemetryRepository {
                 recordedAt: Value(s.recordedAt),
                 source: s.source,
                 firmwareTimeMs: s.firmwareTimeMs,
-                setRpm: s.setRpm,
+                setRpm: Value(s.setRpm),
                 actualRpm: s.actualRpm,
                 pwm: s.pwm,
                 rawCounts: s.rawCounts,
                 freqHz: s.freqHz,
                 loadCellRaw: s.loadCellRaw,
-                instantForce: s.instantForce,
-                peakForce: s.peakForce,
-                positionAngle: s.positionAngle,
-                direction: s.direction,
-                compressionCount: s.compressionCount,
-                compressionDepth: s.compressionDepth,
-                motorTemp: s.motorTemp,
-                recoilOk: s.recoilOk,
-                anomalyFlag: s.anomalyFlag,
+                instantForce: Value(s.instantForce),
+                peakForce: Value(s.peakForce),
+                positionAngle: Value(s.positionAngle),
+                direction: Value(s.direction),
+                compressionCount: Value(s.compressionCount),
+                compressionDepth: Value(s.compressionDepth),
+                motorTemp: Value(s.motorTemp),
+                recoilOk: Value(s.recoilOk),
+                anomalyFlag: Value(s.anomalyFlag),
                 gpsFix: Value(s.gpsFix),
                 latitude: Value(s.latitude),
                 longitude: Value(s.longitude),
@@ -820,12 +1029,14 @@ class TelemetryRepository {
 
         _activeSessionSampleCount += samplesToWrite.length;
         for (final s in samplesToWrite) {
-          if (s.peakForce > _activeSessionMaxPeakForce) {
-            _activeSessionMaxPeakForce = s.peakForce;
-          }
-          if (s.compressionCount > _activeSessionTotalCompressions) {
-            _activeSessionTotalCompressions = s.compressionCount;
-          }
+          _activeSessionMaxPeakForce = math.max(
+            s.peakForce ?? 0,
+            _activeSessionMaxPeakForce,
+          );
+          _activeSessionTotalCompressions = math.max(
+            s.compressionCount ?? 0,
+            _activeSessionTotalCompressions,
+          );
         }
       }
 
@@ -863,8 +1074,15 @@ class TelemetryRepository {
     }
   }
 
-  Future<void> _finalizeActiveSession() async {
-    await flushPendingWrites();
+  Future<void> _finalizeActiveSession() {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _writeChain = _writeChain.then((_) => _finishSession());
+    return _writeChain;
+  }
+
+  Future<void> _finishSession() async {
+    await _performFlush();
     final db = _db;
     final sessionId = _activeSessionId;
     if (db != null && sessionId != null) {
@@ -901,7 +1119,10 @@ class TelemetryRepository {
   }
 
   /// Attaches an [AppDatabase] instance and optionally restores saved data.
-  Future<void> attachDatabase(AppDatabase db, {bool loadExisting = true}) async {
+  Future<void> attachDatabase(
+    AppDatabase db, {
+    bool loadExisting = true,
+  }) async {
     if (identical(_db, db)) return;
     if (_db != null) {
       await _finalizeActiveSession();
@@ -919,7 +1140,23 @@ class TelemetryRepository {
     final db = _db;
     if (db == null) return;
 
-    final samples = await db.getRecentSamples(limit: _maxHistorySamples);
+    final savedSamples = await db.getRecentSamples(limit: _maxHistorySamples);
+    final samples = savedSamples
+        .where((sample) => sample.setRpm != null)
+        .toList();
+    if (savedSamples.isNotEmpty && !isExternalStreamActive) {
+      final latest = savedSamples.last;
+      firmwareSampleNotifier.value = FirmwareTelemetrySample(
+        timeMs: latest.firmwareTimeMs,
+        actualRpm: latest.actualRpm,
+        pwm: latest.pwm,
+        encoderCounts: latest.rawCounts,
+        frequencyHz: latest.freqHz,
+        loadCellRaw: latest.loadCellRaw,
+        setRpm: latest.setRpm,
+        receivedAt: latest.recordedAt,
+      );
+    }
     final dbLogs = await db.getRecentLogs(limit: _maxLogEntries);
     await _refreshPersistedCounts();
 
@@ -934,22 +1171,22 @@ class TelemetryRepository {
       _directionHist.clear();
 
       for (final s in samples) {
-        _instantForceHist.add(_MetricSample(s.recordedAt, s.instantForce));
-        _peakForceHist.add(_MetricSample(s.recordedAt, s.peakForce));
+        _instantForceHist.add(_MetricSample(s.recordedAt, s.instantForce!));
+        _peakForceHist.add(_MetricSample(s.recordedAt, s.peakForce!));
         _rateHist.add(_MetricSample(s.recordedAt, s.actualRpm));
-        _angleHist.add(_MetricSample(s.recordedAt, s.positionAngle));
+        _angleHist.add(_MetricSample(s.recordedAt, s.positionAngle!));
         _countHist.add(
-          _MetricSample(s.recordedAt, s.compressionCount.toDouble()),
+          _MetricSample(s.recordedAt, s.compressionCount!.toDouble()),
         );
-        _depthHist.add(_MetricSample(s.recordedAt, s.compressionDepth));
-        _tempHist.add(_MetricSample(s.recordedAt, s.motorTemp));
+        _depthHist.add(_MetricSample(s.recordedAt, s.compressionDepth!));
+        _tempHist.add(_MetricSample(s.recordedAt, s.motorTemp!));
         _directionHist.add(
           _MetricSample(s.recordedAt, s.direction == 'CW' ? 1.0 : 0.0),
         );
       }
 
       final latest = samples.last;
-      _lastAngleDeg = latest.positionAngle;
+      _lastAngleDeg = latest.positionAngle!;
       esp32Notifier.value = esp32.copyWith(
         instantForce: latest.instantForce,
         peakForce: latest.peakForce,
@@ -994,11 +1231,6 @@ class TelemetryRepository {
           lastFixTime: gpsSample.recordedAt,
         );
       }
-
-      if (!isExternalStreamActive) {
-        _stopLiveSimulation();
-        telemetrySourceNotifier.value = 'Local Drift DB (${latest.source})';
-      }
     }
 
     if (dbLogs.isNotEmpty) {
@@ -1042,9 +1274,9 @@ class TelemetryRepository {
       final s = samples.last;
       final isGpsLocked = s.gpsFix;
       final summary = _computeAiSummary(
-        forceN: s.instantForce,
+        forceN: s.instantForce!,
         actualRpm: s.actualRpm,
-        setRpm: s.setRpm,
+        setRpm: s.setRpm!,
         isGpsLocked: isGpsLocked,
         subtitlePrefix: 'Saved',
       );
@@ -1054,10 +1286,10 @@ class TelemetryRepository {
         'model_version': 'OtoCPR-Edge-v2.1',
         'inference': {
           'classification': summary.classification,
-          'confidence': s.anomalyFlag ? 0.962 : 0.984,
+          'confidence': s.anomalyFlag! ? 0.962 : 0.984,
           'metrics': {
-            'instant_force_N': s.instantForce,
-            'peak_force_N': s.peakForce,
+            'instant_force_N': s.instantForce!,
+            'peak_force_N': s.peakForce!,
             'motor_rpm': s.actualRpm,
             'shaft_angle_deg': s.positionAngle,
             'pwm': s.pwm,
@@ -1069,7 +1301,7 @@ class TelemetryRepository {
             'longitude': s.longitude ?? location.longitude,
             'satellites': s.satellites ?? location.satellites,
           },
-          'anomaly_flag': s.anomalyFlag,
+          'anomaly_flag': s.anomalyFlag!,
         },
       };
       aiDiagnosticsNotifier.value = AiDiagnosticsData(
@@ -1078,7 +1310,7 @@ class TelemetryRepository {
         guidelineSubtitle: summary.guidelineSubtitle,
         diagnosticInsight: summary.insight,
         tidalVolume: summary.tidalVolume,
-        strokeForce: double.parse(s.peakForce.toStringAsFixed(1)),
+        strokeForce: double.parse(s.peakForce!.toStringAsFixed(1)),
         recoilResidual: summary.recoilResidual,
         fatigueDrift: summary.fatigueDrift,
         sessionHealthIndex: summary.sessionHealthIndex,
@@ -1120,12 +1352,10 @@ class TelemetryRepository {
           }
           final metrics = inference['metrics'];
           if (metrics is Map<String, dynamic>) {
-            forceN =
-                (metrics['instant_force_N'] as num?)?.toDouble() ?? forceN;
+            forceN = (metrics['instant_force_N'] as num?)?.toDouble() ?? forceN;
             peakForceN =
                 (metrics['peak_force_N'] as num?)?.toDouble() ?? peakForceN;
-            actualRpm =
-                (metrics['motor_rpm'] as num?)?.toDouble() ?? actualRpm;
+            actualRpm = (metrics['motor_rpm'] as num?)?.toDouble() ?? actualRpm;
           }
           final gps = inference['gps'];
           if (gps is Map<String, dynamic>) {
@@ -1187,6 +1417,7 @@ class TelemetryRepository {
     _tempHistory?.clear();
     _directionHistory?.clear();
     logsNotifier.value = [];
+    firmwareSampleNotifier.value = null;
     _liveLogSeq = 0;
     _lastEspLogAt = null;
     _lastAiLogAt = null;
@@ -1217,9 +1448,10 @@ class TelemetryRepository {
   /// Resets in-memory repository state and detaches any test database.
   @visibleForTesting
   Future<void> resetForTesting() async {
-    _handshakeTimer?.cancel();
-    _handshakeTimer = null;
-    _stopLiveSimulation();
+    motorControls.disconnect();
+    stopDiscoveryScan();
+    _streamTimer?.cancel();
+    _activeDeviceId = null;
     await _wokwiClient.disconnect();
     await _bleLineSub?.cancel();
     _bleLineSub = null;
@@ -1245,258 +1477,20 @@ class TelemetryRepository {
     esp32Notifier.value = Esp32Telemetry.initial();
     locationNotifier.value = const DeviceLocationData();
     aiDiagnosticsNotifier.value = AiDiagnosticsData.initial();
-    logsNotifier.value = _initialLogs;
-    connectionStatusNotifier.value = Esp32ConnectionStatus.connected;
-    connectionFeedbackNotifier.value = 'Connected';
-    telemetrySourceNotifier.value = 'Internal Demo Sim';
+    logsNotifier.value = [];
+    firmwareSampleNotifier.value = null;
+    connectionStatusNotifier.value = Esp32ConnectionStatus.disconnected;
+    connectionFeedbackNotifier.value = 'No device connected.';
+    telemetrySourceNotifier.value = 'Disconnected';
     persistedSampleCountNotifier.value = 0;
     persistedLogCountNotifier.value = 0;
     persistedSessionCountNotifier.value = 0;
   }
 
-  // =========================================================================
-  // PHASE 1: FIRST-TIME SETUP (GUIDED DISCOVERY & FILTERED PICKER)
-  // =========================================================================
-
-  /// Starts filtered discovery scan.
-  /// Strictly filters by hardware Service UUID (hides ambient headphones/trackers),
-  /// and sorts candidate devices by Proximity (RSSI descending).
-  void startDiscoveryScan() {
-    isScanningDiscoveryNotifier.value = true;
-    discoveredDevicesNotifier.value = [];
-
-    // Simulate progressive discovery with Proximity (RSSI) sorting
-    Timer(const Duration(milliseconds: 600), () {
-      if (!isScanningDiscoveryNotifier.value) return;
-
-      final candidates = [
-        BleDeviceModel(
-          id: wokwiDeviceId,
-          name: pairedDevice?.id == wokwiDeviceId
-              ? (pairedDevice?.name ?? 'OtoCPR Wokwi Simulator')
-              : 'OtoCPR Wokwi Simulator',
-          rssi: -38, // Localhost TCP simulator bridge
-          serviceUuid: otoCprServiceUuid,
-          isPaired: pairedDevice?.id == wokwiDeviceId,
-          lastSeen: DateTime.now(),
-        ),
-        BleDeviceModel(
-          id: '24:DC:C3:A8:14:02',
-          name: pairedDevice?.id == '24:DC:C3:A8:14:02'
-              ? (pairedDevice?.name ?? 'OtoCPR Unit 01')
-              : 'OtoCPR Unit 01',
-          rssi: -52, // Strongest signal (closest to phone)
-          serviceUuid: otoCprServiceUuid,
-          isPaired: pairedDevice?.id == '24:DC:C3:A8:14:02',
-          lastSeen: DateTime.now(),
-        ),
-        const BleDeviceModel(
-          id: '24:DC:C3:A8:92:1B',
-          name: 'OtoCPR Unit 04',
-          rssi: -68,
-          serviceUuid: otoCprServiceUuid,
-          lastSeen: null,
-        ),
-        const BleDeviceModel(
-          id: '24:DC:C3:A8:FF:41',
-          name: 'OtoCPR Unit 09',
-          rssi: -84,
-          serviceUuid: otoCprServiceUuid,
-          lastSeen: null,
-        ),
-      ];
-
-      // Proximity Sorting (RSSI): Highest dBm (closest) sits at top
-      candidates.sort((a, b) => b.rssi.compareTo(a.rssi));
-      discoveredDevicesNotifier.value = candidates;
-    });
-  }
-
-  void stopDiscoveryScan() {
-    isScanningDiscoveryNotifier.value = false;
-  }
-
-  /// Pairs and caches the chosen peripheral identifier (Phase 1 completion -> Phase 2 connection)
-  Future<void> pairAndConnect(BleDeviceModel device) async {
-    stopDiscoveryScan();
-    pairedDeviceNotifier.value = device.copyWith(isPaired: true);
-    await oneTapReconnect();
-  }
-
-  /// Zero-Friction Pairing Alternative: QR Code or NFC Tag payload bypass
-  Future<void> pairViaQrOrNfc({String unitLabel = 'OtoCPR Unit 01 (NFC Tag)'}) async {
-    stopDiscoveryScan();
-    const qrDevice = BleDeviceModel(
-      id: '24:DC:C3:A8:14:02',
-      name: 'OtoCPR Unit 01',
-      rssi: -45, // Immediate zero-distance tap
-      serviceUuid: otoCprServiceUuid,
-      isPaired: true,
-    );
-    pairedDeviceNotifier.value = qrDevice;
-    await oneTapReconnect();
-  }
-
-  /// Rename paired device to friendly label
-  void renamePairedDevice(String newName) {
-    if (pairedDevice != null && newName.trim().isNotEmpty) {
-      pairedDeviceNotifier.value = pairedDevice!.copyWith(name: newName.trim());
-    }
-  }
-
-  /// Clear paired device cache
-  void unpairDevice() {
-    disconnectEsp32();
-    pairedDeviceNotifier.value = null;
-  }
-
-  // =========================================================================
-  // PHASE 2: DAILY USE (1-TAP RECONNECTION & TRANSPARENT HANDSHAKE)
-  // WITH ESSENTIAL SAFETY FALLBACK (5-10s TIMEOUT)
-  // =========================================================================
-
-  /// 1-Tap Reconnection directly targeting cached peripheral identifier
-  /// [simulateHardwareOff]: Optional flag to demonstrate safety fallback timeout
-  Future<void> oneTapReconnect({bool simulateHardwareOff = false}) async {
-    final target = pairedDevice;
-    if (target == null) {
-      // If no device is saved, launch Phase 1 discovery
-      startDiscoveryScan();
-      return;
-    }
-
-    _handshakeTimer?.cancel();
-
-    // Step 1: Searching for target cached identifier
-    connectionStatusNotifier.value = Esp32ConnectionStatus.searching;
-    connectionFeedbackNotifier.value = 'Searching for ${target.name}...';
-
-    if (simulateHardwareOff) {
-      // Essential Safety Fallback: 6-second timeout if hardware is off / uncharged
-      _handshakeTimer = Timer(const Duration(seconds: 6), () {
-        connectionStatusNotifier.value = Esp32ConnectionStatus.timeout;
-        connectionFeedbackNotifier.value =
-            'Could not find ${target.name}. Make sure it is powered on.';
-      });
-      return;
-    }
-
-    // If the user selected the Wokwi Simulator device, connect directly to Wokwi TCP :4000
-    if (target.id == wokwiDeviceId) {
-      final ok = await connectToWokwi(selectAsPairedDevice: false);
-      if (!ok) {
-        // Fallback so UI still functions if user hasn't pressed Play in Wokwi yet
-        _startLiveSimulation();
-      }
-      return;
-    }
-
-    // Step 2: Handshake - Connecting
-    await Future.delayed(const Duration(milliseconds: 1100));
-    if (connectionStatusNotifier.value != Esp32ConnectionStatus.searching) return;
-
-    connectionStatusNotifier.value = Esp32ConnectionStatus.connecting;
-    connectionFeedbackNotifier.value = 'Connecting to ${target.name}...';
-
-    // Step 3: Connected (also probe Wokwi :4000 automatically if running locally)
-    final wokwiReached = await _wokwiClient.connect();
-    if (!wokwiReached) {
-      await Future.delayed(const Duration(milliseconds: 300));
-    }
-    if (connectionStatusNotifier.value != Esp32ConnectionStatus.connecting) return;
-
-    connectionStatusNotifier.value = Esp32ConnectionStatus.connected;
-    connectionFeedbackNotifier.value = wokwiReached
-        ? 'Connected (Wokwi Live Stream)'
-        : 'Connected';
-    telemetrySourceNotifier.value = wokwiReached
-        ? 'Wokwi RFC2217 (${_wokwiClient.endpoint})'
-        : 'Internal Demo Sim';
-    esp32Notifier.value = esp32.copyWith(
-      isConnected: true,
-      deviceStatus: 'Connected',
-      timestamp: DateTime.now(),
-    );
-    _startLiveSimulation();
-  }
-
-  void disconnectEsp32() {
-    _handshakeTimer?.cancel();
-    _wokwiClient.disconnect();
-    _stopLiveSimulation();
-    unawaited(_finalizeActiveSession());
-    telemetrySourceNotifier.value = 'Disconnected';
-    connectionStatusNotifier.value = Esp32ConnectionStatus.disconnected;
-    connectionFeedbackNotifier.value = 'Disconnected';
-    esp32Notifier.value = esp32.copyWith(
-      isConnected: false,
-      deviceStatus: 'Standby',
-      instantForce: 0.0,
-      timestamp: DateTime.now(),
-    );
-  }
-
-  Future<void> toggleConnection() async {
-    if (isConnected) {
-      disconnectEsp32();
-    } else {
-      await oneTapReconnect();
-    }
-  }
-
-  void _startLiveSimulation() {
-    _liveStreamTimer?.cancel();
-    _liveStreamTimer = Timer.periodic(const Duration(milliseconds: 1500), (timer) {
-      if (!isConnected) {
-        timer.cancel();
-        return;
-      }
-      // When Wokwi TCP or Wireless BLE is actively streaming, do not overwrite with fake jitter
-      if (isExternalStreamActive) {
-        return;
-      }
-
-      // Small realistic live perturbations representing 500Hz sensor telemetry
-      final forceJitter = (_random.nextDouble() * 4.0) - 2.0; // +/- 2N
-      final newInstantForce = (68.5 + forceJitter).clamp(55.0, 78.0);
-      final newAngle = (esp32.positionAngle + 24.0) % 360.0;
-      final newCount = esp32.compressionCount + 1;
-      final speedJitter = (_random.nextDouble() * 2.0) - 1.0;
-      final newSpeed = (108.0 + speedJitter).clamp(100.0, 115.0);
-
-      esp32Notifier.value = esp32.copyWith(
-        instantForce: double.parse(newInstantForce.toStringAsFixed(1)),
-        positionAngle: double.parse(newAngle.toStringAsFixed(1)),
-        motorSpeed: double.parse(newSpeed.toStringAsFixed(1)),
-        compressionCount: newCount,
-        timestamp: DateTime.now(),
-      );
-
-      // Micro GPS drift to simulate active GPS satellite reception
-      if (_random.nextInt(3) == 0) {
-        final latDrift = (_random.nextDouble() - 0.5) * 0.00004;
-        final lngDrift = (_random.nextDouble() - 0.5) * 0.00004;
-        locationNotifier.value = location.copyWith(
-          latitude: location.latitude + latDrift,
-          longitude: location.longitude + lngDrift,
-          lastFixTime: DateTime.now(),
-        );
-      }
-    });
-  }
-
-  void _stopLiveSimulation() {
-    _liveStreamTimer?.cancel();
-    _liveStreamTimer = null;
-  }
-
   Future<void> disposeStreams() async {
-    _flushTimer?.cancel();
-    _flushTimer = null;
-    await _finalizeActiveSession();
+    await disconnectEsp32();
     await _wokwiLineSub?.cancel();
     await _wokwiStateSub?.cancel();
-    await _bleLineSub?.cancel();
   }
 
   List<double> _windowValues(
@@ -1736,193 +1730,6 @@ class TelemetryRepository {
       );
     }
   }
-
-  static final List<TelemetryLogItem> _initialLogs = [
-    const TelemetryLogItem(
-      name: 'W043_supervisor.json',
-      time: '12:36:34',
-      size: '1.1 KB',
-      status: 'Derate',
-      isDerate: true,
-      category: 'ESP32',
-      preview: '{\n  "event": "MOTOR_THERMAL_DERATE",\n  "temp_c": 54.2,\n  "action": "THROTTLE_RPM_TO_100",\n  "status": "SAFE"\n}',
-      fullJson: '''{
-  "event": "MOTOR_THERMAL_DERATE",
-  "timestamp": "2026-09-25T12:36:34.120Z",
-  "device_id": "ESP32-C3-SUPERVISOR-01",
-  "subsystem": "ACTUATOR_DRIVE",
-  "temperature": {
-    "motor_coil_c": 54.2,
-    "driver_mosfet_c": 49.8,
-    "ambient_c": 28.1,
-    "derate_threshold_c": 52.0
-  },
-  "action": {
-    "throttle_rpm_to": 100,
-    "pwm_duty_cycle_pct": 74.5,
-    "recovery_strategy": "ACTIVE_COOLING_MONITOR",
-    "status": "SAFE"
-  },
-  "diagnostics": {
-    "operating_hours": 142.8,
-    "fault_code": "WARN_TEMP_T1",
-    "fail_safe_engaged": false
-  }
-}''',
-    ),
-    const TelemetryLogItem(
-      name: 'W041_inference.json',
-      time: '12:36:14',
-      size: '2.3 KB',
-      status: 'Normal',
-      isDerate: false,
-      category: 'AI',
-      preview: '{\n  "event": "NOMINAL_CYCLE",\n  "depth_cm": 4.7,\n  "force_n": 94.2,\n  "compression_rate": 108,\n  "recoil": "COMPLETE"\n}',
-      fullJson: '''{
-  "event": "NOMINAL_CYCLE",
-  "timestamp": "2026-09-25T12:36:14.882Z",
-  "model": "OtoCPR-Edge-v2.1",
-  "inference_id": "INF-20260925-041",
-  "compression": {
-    "depth_cm": 4.7,
-    "depth_target_cm": [4.0, 5.0],
-    "force_n": 94.2,
-    "instant_force_n": 68.5,
-    "compression_rate_cpm": 108,
-    "target_rate_cpm": [100, 120],
-    "recoil": "COMPLETE",
-    "recoil_residual_n": 0.2
-  },
-  "quality_score": {
-    "overall": 98.4,
-    "depth_accuracy": 0.991,
-    "rate_accuracy": 0.980,
-    "recoil_accuracy": 0.982
-  },
-  "status": "NORMAL"
-}''',
-    ),
-    const TelemetryLogItem(
-      name: 'W040_supervisor.json',
-      time: '12:35:54',
-      size: '1.1 KB',
-      status: 'Derate',
-      isDerate: true,
-      category: 'ESP32',
-      preview: '{\n  "event": "OVERFORCE_WARNING",\n  "load_peak_n": 98.6,\n  "threshold_n": 95.0,\n  "recoil_adjustment": -2.0\n}',
-      fullJson: '''{
-  "event": "OVERFORCE_WARNING",
-  "timestamp": "2026-09-25T12:35:54.015Z",
-  "device_id": "ESP32-C3-SUPERVISOR-01",
-  "subsystem": "LOAD_CELL_ARRAY",
-  "force_telemetry": {
-    "load_peak_n": 98.6,
-    "threshold_n": 95.0,
-    "differential_n": 3.6,
-    "sample_rate_hz": 500
-  },
-  "mitigation": {
-    "recoil_adjustment": -2.0,
-    "stroke_limit_mm": 48.5,
-    "auto_trim_applied": true
-  },
-  "safety_interlock": {
-    "state": "ENGAGED_ADAPTIVE",
-    "override_active": false
-  }
-}''',
-    ),
-    const TelemetryLogItem(
-      name: 'W039_gps_telemetry.json',
-      time: '12:35:34',
-      size: '1.4 KB',
-      status: 'Normal',
-      isDerate: false,
-      category: 'ESP32',
-      preview: '{\n  "event": "GPS_NMEA_FIX",\n  "fix_type": "3D_FIX",\n  "satellites": 9,\n  "hdop": 1.1\n}',
-      fullJson: '''{
-  "event": "GPS_NMEA_FIX",
-  "timestamp": "2026-09-25T12:35:34.450Z",
-  "device_id": "ESP32-C3-CARRIER-01",
-  "subsystem": "NEO6M_GPS_UART",
-  "navigation": {
-    "fix_type": "3D_FIX",
-    "is_locked": true,
-    "latitude": -6.20882,
-    "longitude": 106.84561,
-    "altitude_m": 14.2,
-    "speed_kmh": 0.4,
-    "heading_deg": 182.5,
-    "satellites_tracked": 9,
-    "hdop": 1.15
-  },
-  "status": "NORMAL"
-}''',
-    ),
-    const TelemetryLogItem(
-      name: 'W038_supervisor.json',
-      time: '12:35:14',
-      size: '1.1 KB',
-      status: 'Derate',
-      isDerate: true,
-      category: 'ESP32',
-      preview: '{\n  "event": "SHAFT_ENCODER_SYNC",\n  "jitter_us": 12,\n  "calibrated": true\n}',
-      fullJson: '''{
-  "event": "SHAFT_ENCODER_SYNC",
-  "timestamp": "2026-09-25T12:35:14.200Z",
-  "device_id": "ESP32-C3-SUPERVISOR-01",
-  "subsystem": "OPTICAL_ENCODER",
-  "encoder_metrics": {
-    "jitter_us": 12,
-    "quadrature_pulses_per_rev": 2048,
-    "zero_index_offset_deg": 1.42,
-    "calibrated": true
-  },
-  "motor_alignment": {
-    "sync_lock": true,
-    "phase_drift_deg": 0.04
-  }
-}''',
-    ),
-    const TelemetryLogItem(
-      name: 'W037_inference.json',
-      time: '12:34:54',
-      size: '2.3 KB',
-      status: 'Normal',
-      isDerate: false,
-      category: 'AI',
-      preview: '{\n  "event": "CYCLE_START",\n  "protocol": "PEDIATRIC_AHA_2020",\n  "target_cpm": 110\n}',
-      fullJson: '''{
-  "event": "CYCLE_START",
-  "protocol": "PEDIATRIC_AHA_2020",
-  "timestamp": "2026-09-25T12:34:54.000Z",
-  "session_id": "SESS-PEDS-2026-0037",
-  "firmware": "OtoCPR-v2.1.4-Release",
-  "parameters": {
-    "target_cpm": 110,
-    "target_cpm_min": 100,
-    "target_cpm_max": 120,
-    "target_depth_cm": 4.5,
-    "recoil_threshold_n": 0.5,
-    "duty_cycle_pct": 50,
-    "ratio": "15:2",
-    "patient_type": "PEDIATRIC_INFANT"
-  },
-  "preflight_status": {
-    "actuator_calibrated": true,
-    "load_cell_zeroed": true,
-    "thermal_headroom_c": 31.8,
-    "ble_rssi_dbm": -48,
-    "battery_soc_pct": 94
-  },
-  "safety_limits": {
-    "max_depth_cm": 5.0,
-    "max_force_n": 100.0,
-    "thermal_cutoff_c": 65.0
-  }
-}''',
-    ),
-  ];
 }
 
 class _MetricSample {
@@ -1935,21 +1742,21 @@ class _PendingSampleRecord {
   final DateTime recordedAt;
   final String source;
   final int firmwareTimeMs;
-  final double setRpm;
+  final double? setRpm;
   final double actualRpm;
   final int pwm;
   final int rawCounts;
   final double freqHz;
   final double loadCellRaw;
-  final double instantForce;
-  final double peakForce;
-  final double positionAngle;
-  final String direction;
-  final int compressionCount;
-  final double compressionDepth;
-  final double motorTemp;
-  final bool recoilOk;
-  final bool anomalyFlag;
+  final double? instantForce;
+  final double? peakForce;
+  final double? positionAngle;
+  final String? direction;
+  final int? compressionCount;
+  final double? compressionDepth;
+  final double? motorTemp;
+  final bool? recoilOk;
+  final bool? anomalyFlag;
   final bool gpsFix;
   final double? latitude;
   final double? longitude;
@@ -1962,28 +1769,28 @@ class _PendingSampleRecord {
     required this.recordedAt,
     required this.source,
     required this.firmwareTimeMs,
-    required this.setRpm,
+    this.setRpm,
     required this.actualRpm,
     required this.pwm,
     required this.rawCounts,
     required this.freqHz,
     required this.loadCellRaw,
-    required this.instantForce,
-    required this.peakForce,
-    required this.positionAngle,
-    required this.direction,
-    required this.compressionCount,
-    required this.compressionDepth,
-    required this.motorTemp,
-    required this.recoilOk,
-    required this.anomalyFlag,
-    required this.gpsFix,
-    required this.latitude,
-    required this.longitude,
-    required this.satellites,
-    required this.speedKmh,
-    required this.altitudeM,
-    required this.gpsUtc,
+    this.instantForce,
+    this.peakForce,
+    this.positionAngle,
+    this.direction,
+    this.compressionCount,
+    this.compressionDepth,
+    this.motorTemp,
+    this.recoilOk,
+    this.anomalyFlag,
+    this.gpsFix = false,
+    this.latitude,
+    this.longitude,
+    this.satellites,
+    this.speedKmh,
+    this.altitudeM,
+    this.gpsUtc,
   });
 }
 

@@ -36,12 +36,23 @@ dependencies:
   cupertino_icons: ^1.0.8
   drift: ^2.35.0
   drift_flutter: ^0.3.1
+  flutter_reactive_ble: 5.5.0
+  # 5.6.0 raises the native plugin's compile SDK to 37.
+  reactive_ble_mobile: 5.5.0
   google_fonts: ^8.2.1
   flutter_svg: ^2.3.0
   flutter_map: ^8.3.2
   latlong2: ^0.10.1
+  flutter_edge_ai: ^2.8.0
+  flutter_edge_ai_litertlm: ^1.22.1
+  file_selector: ^1.1.0
+  url_launcher: ^6.3.3
+  path_provider: ^2.1.6
+  geolocator: ^14.0.1
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
 
@@ -67,6 +78,7 @@ flutter:
 
   assets:
     - assets/images/
+    - assets/fonts/
   #   - images/a_dot_ham.jpeg
 
   # An image asset can refer to one or more resolution-specific "variants", see

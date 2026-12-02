@@ -3,7 +3,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_bottom_nav.dart';
 import 'telemetry_home_screen.dart';
 import 'telemetry_screen.dart';
-import 'telemetry_ai_screen.dart';
+import 'local_ai_chat_screen.dart';
 import 'telemetry_logs_screen.dart';
 
 class MainScaffold extends StatefulWidget {
@@ -41,7 +41,7 @@ class _MainScaffoldState extends State<MainScaffold> {
         onNavigateToLogs: () => _onTabSelected(3),
       ),
       const TelemetryScreen(),
-      const TelemetryAiScreen(),
+      const LocalAiChatScreen(),
       const TelemetryLogsScreen(),
     ];
 

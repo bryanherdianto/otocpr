@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:auto_cpr/database.dart';
@@ -13,6 +15,56 @@ void main() {
   tearDown(() async {
     await repo.resetForTesting();
   });
+
+  test(
+    'BLE chunks preserve all six hardware values and ignore incomplete data',
+    () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async {
+        await repo.resetForTesting();
+        await db.close();
+      });
+      await repo.attachDatabase(db);
+      expect(repo.logs, isEmpty);
+      expect(repo.firmwareSampleNotifier.value, isNull);
+
+      final stream = StreamController<List<int>>();
+      repo.telemetrySourceNotifier.value = 'Bluetooth LE';
+      repo.attachBleCharacteristicStream(stream.stream);
+      stream.add('4200,0.00,200,-24,12'.codeUnits);
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.firmwareSampleNotifier.value, isNull);
+
+      stream.add(
+        '0.00,-65.20\n4400,12.30,0,3,45.00,0.00\r\n4600,1,0,0,0,0'.codeUnits,
+      );
+      await stream.close();
+      await repo.flushPendingWrites();
+
+      final rows = await db.getRecentSamples();
+      expect(rows, hasLength(2));
+      expect(rows.first.firmwareTimeMs, 4200);
+      expect(rows.first.actualRpm, 0);
+      expect(rows.first.pwm, 200);
+      expect(rows.first.rawCounts, -24);
+      expect(rows.first.freqHz, 120);
+      expect(rows.first.loadCellRaw, -65.20);
+      expect(rows.first.setRpm, isNull);
+      expect(rows.first.instantForce, isNull);
+      expect(rows.first.compressionDepth, isNull);
+      expect(rows.first.motorTemp, isNull);
+      expect(rows.first.latitude, isNull);
+      expect(repo.logs.single.fullJson, contains('"load_cell_raw": -65.2'));
+      expect(repo.firmwareSampleNotifier.value?.timeMs, 4400);
+      expect(repo.ingestFirmwareCsvLine('4500,NaN,0,0,0,0'), isFalse);
+
+      await repo.detachDatabase();
+      await repo.resetForTesting();
+      await repo.attachDatabase(db);
+      expect(repo.firmwareSampleNotifier.value?.actualRpm, 12.30);
+      expect(repo.isConnected, isFalse);
+    },
+  );
 
   test('TelemetryRepository.ingestFirmwareCsvLine parses 14-column Wokwi/BLE CSV', () async {
     // Header row and human-readable log lines should be ignored cleanly.
@@ -60,8 +112,7 @@ void main() {
     expect(rateSeries.meanValue, equals('99.3')); // (108.5 + 90.0) / 2
     expect(rateSeries.efficiency, equals('50%')); // 1 of 2 samples in 100..120 CPM
 
-    repo.disconnectEsp32();
-    await repo.disposeStreams();
+    await repo.disconnectEsp32();
   });
 
   test('Wokwi CSV telemetry and logs persist to Drift and restore across restarts', () async {

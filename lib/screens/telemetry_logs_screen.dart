@@ -261,7 +261,7 @@ class _TelemetryLogsScreenState extends State<TelemetryLogsScreen> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  'Connect Wokwi simulator to record telemetry logs',
+                                  'Connect an ESP32 or Wokwi to record telemetry logs',
                                   textAlign: TextAlign.center,
                                   style: AppTypography.sans(
                                     fontSize: 12,

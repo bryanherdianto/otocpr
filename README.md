@@ -252,3 +252,5 @@ otocpr-main/
 - Daffa Sayra Firdaus - Sensor Instrumentation and Edge AI
 - Fathih Rayyandra Firmansyah - Power Management and Electronics
 - Lukas Sudibyo Putra Parulian - Mechanical Design and Actuation
+
+[Local AI Chat setup and references](docs/local-ai-chat.md)

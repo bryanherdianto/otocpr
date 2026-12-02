@@ -1,113 +1,64 @@
 # OtoCPR ESP32 Firmware
 
-This folder contains the PlatformIO firmware for the DOIT ESP32 DevKit V1. It runs motor control, load cell reading, a 20x4 LCD display, NEO-6M GPS tracking, and a Wokwi simulation.
+The DOIT ESP32 DevKit V1 reads the HX711 load cell and motor encoder, drives the LCD and buzzer, and emits telemetry over Serial at 115200 baud and over Bluetooth Low Energy on physical hardware.
 
-## Pin Mapping
+## Pin mapping
 
-| Part               | Module Pin    | ESP32 Pin         | Notes                        |
-| :----------------- | :------------ | :---------------- | :--------------------------- |
-| NEO-6M GPS         | VCC / GND     | 3V3 / GND         | Power and ground             |
-| NEO-6M GPS         | TX            | GPIO 16 (RX2)     | Module TX to ESP32 RX2       |
-| NEO-6M GPS         | RX            | GPIO 17 (TX2)     | Module RX to ESP32 TX2       |
-| HX711 Load Cell    | DT / SCK      | GPIO 19 / GPIO 18 | Weight sensor data and clock |
-| 20x4 I2C LCD       | SDA / SCL     | GPIO 21 / GPIO 22 | Display at I2C address 0x27  |
-| IBT_2 Motor Driver | RPWM / LPWM   | GPIO 25 / GPIO 26 | Motor speed PWM              |
-| IBT_2 Motor Driver | R_EN and L_EN | GPIO 27           | Motor enable (active HIGH)   |
-| Motor Encoder      | ChA / ChB     | GPIO 32 / GPIO 33 | Encoder channels A and B     |
+| Part | Module pin | ESP32 pin |
+| --- | --- | --- |
+| HX711 load cell | DT / SCK | GPIO 19 / GPIO 18 |
+| I2C LCD (0x27) | SDA / SCL | GPIO 21 / GPIO 22 |
+| IBT-2 motor driver | RPWM / LPWM | GPIO 25 / GPIO 26 |
+| IBT-2 motor driver | R_EN / L_EN | GPIO 27 |
+| Motor encoder | ChA / ChB | GPIO 32 / GPIO 33 |
+| Local stop button (physical board) | Signal | GPIO 23 |
+| Buzzer | Signal | GPIO 4 |
 
-## Build Environments
+## Physical ESP32 and Flutter on Android
 
-Run PlatformIO commands from the Firmware folder, or add -d Firmware from the repo root.
-
-### esp32doit-devkit-v1 (Default)
-
-Used for both real hardware and Wokwi. Reads GPS data over Serial2 (GPIO 16 and 17).
+Run these commands from the repository root.
 
 ```powershell
-pio run -e esp32doit-devkit-v1
+pio run -d Firmware -e esp32doit-devkit-v1
+pio run -d Firmware -e esp32doit-devkit-v1 -t upload
+flutter pub get
+flutter run -d "<android-device-id>"
 ```
 
-### esp32doit-devkit-v1-gps-sim
+1. Turn on Bluetooth. Open **Telemetry → Scan for device** in OtoCPR and allow the requested Android permissions.
+2. Select **OtoCPR_Kelompok20_DesproMantap**. Enter **006767** if the Bluetooth pairing dialog asks for a code. The PIN is **6767**, padded to six digits for BLE.
+3. **Live readings** appear after the first valid sample. Open **Logs** for saved ESP32 snapshots. All valid samples are stored locally.
+4. In **Robotic System**, open **OtoCPR Unit 1** and tap **Start (60 s)** to run one cycle or **Stop** to end it early. The firmware starts with its output off and ends the cycle if the Bluetooth link drops. GPIO 23 also stops the physical board while held. Verify the controls on the bench with the actuator unloaded.
+5. If pairing was previously done with a different firmware or PIN, forget that Bluetooth device in Android Settings before pairing again.
 
-Simulates a NEO-6M GPS module inside the ESP32 so no external GPS hardware is needed.
+The full name is set in the ESP32 GAP device name. Legacy BLE advertising has room for only 29 name bytes in its scan response, so scanners may show the shortened name `OtoCPR_Kelompok20_DesproManta`. OtoCPR discovers the board by service UUID and displays the full name.
+
+## Telemetry format
+
+Serial and BLE send the same six fields every 200 ms, followed by a newline. BLE sends a record in chunks of up to 20 bytes. The app reassembles complete lines.
+
+```text
+Time(ms),Actual_RPM,PWM,Encoder_Counts,Freq_Hz,LoadCell
+```
+
+`Time(ms)` is ESP32 uptime. `Encoder_Counts` is signed. `LoadCell` is the raw HX711 reading. The current firmware does not report GPS, calibrated force, depth, or temperature.
+
+| GATT attribute | UUID |
+| --- | --- |
+| OtoCPR service | `4FAFC201-1FB5-459E-8FCC-C5C9C331914B` |
+| Telemetry characteristic (encrypted read and notifications) | `BEB5483E-36E1-4688-B7F5-EA07361B26A8` |
+| Motor control (authenticated write with response) | `BEB5483E-36E1-4688-B7F5-EA07361B26A9` |
+
+Motor control accepts `S` to start and `X` to stop. Stop takes priority and repeated Start commands do not extend a running cycle. Flutter uses the applied PWM field to confirm motor output.
+
+## Wokwi and Serial logging
+
+Build the simulator version with BLE disabled.
 
 ```powershell
-pio run -e esp32doit-devkit-v1-gps-sim -t upload -t monitor
+pio run -d Firmware -e esp32doit-devkit-v1-wokwi
 ```
 
-### esp32doit-devkit-v1-ble
+Open [wokwi.toml](./wokwi.toml) in the Wokwi VS Code extension and start the simulator. Press the simulated **Start** button to begin the 60-second cycle. Use the HX711 slider and rotary encoder to vary the readings. In Flutter, choose **Connect Wokwi** to receive the CSV stream over RFC2217 port 4000.
 
-Turns on Bluetooth (BLE) as OtoCPR Unit 01 and sends the same CSV data wirelessly to the Flutter app.
-
-```powershell
-pio run -e esp32doit-devkit-v1-ble -t upload -t monitor
-```
-
-### esp32doit-devkit-v1-legacy
-
-Builds the original firmware without GPS (-DENABLE_GPS=0).
-
-```powershell
-pio run -e esp32doit-devkit-v1-legacy
-```
-
-### native
-
-Runs the GPS simulation tests on your computer.
-
-```powershell
-pio test -e native
-```
-
-## Running in Wokwi (VS Code)
-
-1. Build the default environment first (pio run -e esp32doit-devkit-v1).
-2. Open [diagram.json](./diagram.json) in VS Code, or press F1, run Wokwi: Select Config File to pick [wokwi.toml](./wokwi.toml), then run Wokwi: Start Simulator.
-3. Click Start Simulation.
-   - Serial Monitor prints a 14-column CSV line every 200 ms:
-     ```text
-     Time(ms),Set_RPM,Actual_RPM,PWM,Raw_Counts,Freq_Hz,LoadCell,GPS_Fix,Latitude,Longitude,Satellites,Speed_kmh,Altitude_m,GPS_UTC
-     ```
-   - The 20x4 LCD switches every 4 seconds between the motor screen and the GPS screen.
-   - Click the gps-neo6m chip to adjust speed, heading, satellites, and signal strength. Set signal to 0 or satellites below 3 to test losing GPS lock.
-   - Use the HX711 weight slider and rotary encoder to test the load cell and motor control.
-
-## Saving CSV Logs
-
-From Wokwi while the simulation is running:
-
-```powershell
-python log_serial.py --wokwi
-```
-
-From a physical ESP32 over USB:
-
-```powershell
-python log_serial.py --port COM3
-```
-
-## Connecting to the Flutter App
-
-Both Wokwi and Bluetooth send the same CSV data into [telemetry_repository.dart](../lib/services/telemetry_repository.dart).
-
-With Wokwi:
-
-1. Start the Wokwi simulation in VS Code (opens local port 4000).
-2. Run the Flutter app (Windows or Android).
-3. In the Robotic System card, open the menu and choose Connect Wokwi Simulator (:4000), or pair OtoCPR Wokwi Simulator.
-
-With physical hardware over Bluetooth:
-
-1. Flash the BLE build:
-   ```powershell
-   pio run -e esp32doit-devkit-v1-ble -t upload
-   ```
-2. Pass the Bluetooth stream to TelemetryRepository.instance.attachBleCharacteristicStream(stream) in the app.
-
-## Rebuilding the Wokwi GPS Chip
-
-A compiled chips/gps-neo6m.chip.wasm file is already included. If you edit [chips/gps-neo6m.chip.c](./chips/gps-neo6m.chip.c) or [lib/Neo6mNmea/neo6m_nmea.c](./lib/Neo6mNmea/neo6m_nmea.c), rebuild it with [Wokwi CLI](https://docs.wokwi.com/wokwi-ci/cli-installation):
-
-```powershell
-wokwi-cli chip compile chips/gps-neo6m.chip.c lib/Neo6mNmea/neo6m_nmea.c -o chips/gps-neo6m.chip.wasm
-```
+From the Firmware folder, use `python log_serial.py --wokwi` for Wokwi or `python log_serial.py --port COM3` for a physical ESP32 over USB. Substitute the actual COM port.

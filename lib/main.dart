@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'database.dart';
 import 'screens/starting_screen.dart';
 import 'screens/main_scaffold.dart';
@@ -7,6 +8,7 @@ import 'services/telemetry_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  GoogleFonts.config.allowRuntimeFetching = false;
   final database = AppDatabase();
   await TelemetryRepository.instance.attachDatabase(database);
   runApp(MyApp(database: database));

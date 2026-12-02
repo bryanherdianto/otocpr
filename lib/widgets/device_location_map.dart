@@ -1,265 +1,389 @@
-import 'dart:ui';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 import '../theme/app_theme.dart';
-import '../models/telemetry_models.dart';
-import '../services/telemetry_repository.dart';
 
 class DeviceLocationMap extends StatefulWidget {
-  final LatLng? initialPosition;
-  final double height;
-  final ValueChanged<bool>? onInteractingChange;
+  const DeviceLocationMap({super.key});
 
-  const DeviceLocationMap({
-    super.key,
-    this.initialPosition,
-    this.height = 280,
-    this.onInteractingChange,
-  });
+  static const unitTwoLocation = LatLng(-6.3619112, 106.8237251);
 
   @override
   State<DeviceLocationMap> createState() => _DeviceLocationMapState();
 }
 
-class _DeviceLocationMapState extends State<DeviceLocationMap> {
-  late final MapController _mapController;
-  double _currentZoom = 15.0;
-  bool _autoFollow = true;
+enum _LocationAction { request, appSettings, locationSettings }
 
-  LatLng get _currentPos {
-    if (widget.initialPosition != null) return widget.initialPosition!;
-    final loc = TelemetryRepository.instance.location;
-    return LatLng(loc.latitude, loc.longitude);
+enum _MapView { both, phone, manual }
+
+class _DeviceLocationMapState extends State<DeviceLocationMap>
+    with WidgetsBindingObserver {
+  final _controller = MapController();
+  StreamSubscription<Position>? _positions;
+  Position? _phone;
+  _LocationAction? _action;
+  String? _message;
+  bool _checking = false;
+  bool _mapReady = false;
+  _MapView _view = _MapView.both;
+  int _trackingSession = 0;
+
+  bool get _supportsPhoneGps =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  LatLng? get _phonePoint {
+    final phone = _phone;
+    return phone == null ? null : LatLng(phone.latitude, phone.longitude);
   }
 
   @override
   void initState() {
     super.initState();
-    _mapController = MapController();
-    TelemetryRepository.instance.locationNotifier.addListener(_onLocationChanged);
+    WidgetsBinding.instance.addObserver(this);
+    if (_supportsPhoneGps) unawaited(_checkPermission());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_supportsPhoneGps && state == AppLifecycleState.resumed) {
+      unawaited(_checkPermission());
+    }
+  }
+
+  Future<void> _checkPermission({bool request = false}) async {
+    if (_checking) return;
+    _checking = true;
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (request && permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.deniedForever) {
+        _showAction('Location permission is off.', _LocationAction.appSettings);
+      } else if (permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always) {
+        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!mounted) return;
+        if (!serviceEnabled) {
+          _showAction(
+            'Phone location is off.',
+            _LocationAction.locationSettings,
+            keepPhone: true,
+          );
+          if (_phone == null) {
+            unawaited(_loadLastKnownPosition(_trackingSession));
+          }
+        } else if (_positions == null) {
+          _startTracking();
+        }
+      } else {
+        _showAction(
+          'Allow location to see this phone.',
+          _LocationAction.request,
+        );
+      }
+    } catch (_) {
+      _showAction('Could not access phone location.', _LocationAction.request);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  void _startTracking() {
+    final session = ++_trackingSession;
+    setState(() {
+      _message = 'Finding phone location…';
+      _action = null;
+    });
+    _positions =
+        Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 5,
+          ),
+        ).listen(
+          (position) => _updatePosition(position, session),
+          onError: (Object error) {
+            if (session == _trackingSession) {
+              _showAction(
+                'Could not update phone location.',
+                _LocationAction.request,
+                keepPhone: true,
+              );
+            }
+          },
+        );
+    if (_phone == null) unawaited(_loadLastKnownPosition(session));
+    unawaited(_initialPosition(session));
+  }
+
+  Future<void> _loadLastKnownPosition(int session) async {
+    try {
+      final position = await Geolocator.getLastKnownPosition();
+      if (position != null && _phone == null) {
+        _updatePosition(position, session, current: false);
+      }
+    } catch (_) {
+      // Some devices have no cached location or make it unavailable.
+    }
+  }
+
+  Future<void> _initialPosition(int session) async {
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+      _updatePosition(position, session);
+    } catch (_) {
+      if (mounted && session == _trackingSession && _message != null) {
+        setState(() => _message = 'Waiting for phone location…');
+      }
+    }
+  }
+
+  void _showAction(
+    String message,
+    _LocationAction action, {
+    bool keepPhone = false,
+  }) {
+    if (!mounted) return;
+    ++_trackingSession;
+    unawaited(_positions?.cancel());
+    _positions = null;
+    setState(() {
+      if (!keepPhone) _phone = null;
+      _message = message;
+      _action = action;
+    });
+  }
+
+  void _updatePosition(Position position, int session, {bool current = true}) {
+    if (!mounted || session != _trackingSession) return;
+    final previous = _phone;
+    if (previous != null && position.timestamp.isBefore(previous.timestamp)) {
+      return;
+    }
+    setState(() {
+      _phone = position;
+      if (current) {
+        _message = null;
+        _action = null;
+      }
+    });
+    if (!_mapReady) return;
+    switch (_view) {
+      case _MapView.both:
+        _showBoth();
+      case _MapView.phone:
+        _controller.move(_phonePoint!, _controller.camera.zoom);
+      case _MapView.manual:
+        break;
+    }
+  }
+
+  Future<void> _handleLocationAction() async {
+    switch (_action) {
+      case _LocationAction.request:
+        await _checkPermission(request: true);
+      case _LocationAction.appSettings:
+        await Geolocator.openAppSettings();
+      case _LocationAction.locationSettings:
+        await Geolocator.openLocationSettings();
+      case null:
+        return;
+    }
+  }
+
+  void _showBoth() {
+    final point = _phonePoint;
+    if (!_mapReady || point == null) return;
+    _view = _MapView.both;
+    if (point.latitude == DeviceLocationMap.unitTwoLocation.latitude &&
+        point.longitude == DeviceLocationMap.unitTwoLocation.longitude) {
+      _controller.move(point, 16);
+      return;
+    }
+    _controller.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints([
+          point,
+          DeviceLocationMap.unitTwoLocation,
+        ]),
+        padding: const EdgeInsets.fromLTRB(80, 82, 80, 58),
+        maxZoom: 16,
+      ),
+    );
+  }
+
+  void _focusPhone() {
+    final point = _phonePoint;
+    if (!_mapReady || point == null) return;
+    _view = _MapView.phone;
+    _controller.move(point, 16);
   }
 
   @override
   void dispose() {
-    TelemetryRepository.instance.locationNotifier.removeListener(_onLocationChanged);
-    _mapController.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    ++_trackingSession;
+    unawaited(_positions?.cancel());
+    _controller.dispose();
     super.dispose();
-  }
-
-  void _onLocationChanged() {
-    if (_autoFollow && mounted) {
-      final loc = TelemetryRepository.instance.location;
-      final target = LatLng(loc.latitude, loc.longitude);
-      _mapController.move(target, _currentZoom);
-    }
-  }
-
-  void _zoomIn() {
-    setState(() {
-      _currentZoom = (_currentZoom + 1).clamp(3.0, 18.0);
-      _mapController.move(_mapController.camera.center, _currentZoom);
-    });
-  }
-
-  void _zoomOut() {
-    setState(() {
-      _currentZoom = (_currentZoom - 1).clamp(3.0, 18.0);
-      _mapController.move(_mapController.camera.center, _currentZoom);
-    });
-  }
-
-  void _toggleAutoFollow() {
-    setState(() {
-      _autoFollow = !_autoFollow;
-      if (_autoFollow) {
-        _currentZoom = 15.0;
-        _mapController.move(_currentPos, _currentZoom);
-      }
-    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<DeviceLocationData>(
-      valueListenable: TelemetryRepository.instance.locationNotifier,
-      builder: (context, location, child) {
-        final pos = _currentPos;
-
-        return Listener(
-          onPointerDown: (_) => widget.onInteractingChange?.call(true),
-          onPointerUp: (_) => widget.onInteractingChange?.call(false),
-          onPointerCancel: (_) => widget.onInteractingChange?.call(false),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Container(
-              height: widget.height,
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: const Color(0xFF10121C),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.12),
-                  width: 1.2,
+    final phone = _phonePoint;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            height: 280,
+            child: FlutterMap(
+              mapController: _controller,
+              options: MapOptions(
+                initialCenter: DeviceLocationMap.unitTwoLocation,
+                initialZoom: 16,
+                minZoom: 2,
+                maxZoom: 19,
+                onMapReady: () {
+                  _mapReady = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && _view == _MapView.both) _showBoth();
+                  });
+                },
+                onPositionChanged: (_, hasGesture) {
+                  if (hasGesture) _view = _MapView.manual;
+                },
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
               ),
-              child: Stack(
-                children: [
-                  FlutterMap(
-                    mapController: _mapController,
-                    options: MapOptions(
-                      initialCenter: pos,
-                      initialZoom: _currentZoom,
-                      minZoom: 3.0,
-                      maxZoom: 18.0,
-                      onPositionChanged: (camera, hasGesture) {
-                        if (hasGesture && _autoFollow) {
-                          setState(() => _autoFollow = false);
-                        }
-                      },
-                      interactionOptions: const InteractionOptions(
-                        flags: InteractiveFlag.all,
-                      ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.example.auto_cpr',
+                  tileProvider: NetworkTileProvider(silenceExceptions: true),
+                ),
+                MarkerLayer(
+                  markers: [
+                    _marker(
+                      DeviceLocationMap.unitTwoLocation,
+                      'OtoCPR Unit 2',
+                      AppColors.purple,
                     ),
-                    children: [
-                      TileLayer(
-                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                        userAgentPackageName: 'com.otocpr.auto_cpr',
+                    if (phone != null)
+                      _marker(
+                        phone,
+                        'OtoCPR Unit 1',
+                        AppColors.cyan,
+                        detail: _message == null
+                            ? 'This Device'
+                            : 'Last known phone location',
                       ),
-                      MarkerLayer(
-                        markers: [
-                          // 1. Map Pointer Icon indicating the device location
-                          Marker(
-                            point: pos,
-                            width: 44,
-                            height: 44,
-                            alignment: Alignment.topCenter,
-                            child: const Icon(
-                              Icons.location_pin,
-                              size: 42,
-                              color: AppColors.purple,
-                              shadows: [
-                                Shadow(
-                                  color: Colors.black87,
-                                  blurRadius: 10,
-                                  offset: Offset(0, 3),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                  ],
+                ),
+                SimpleAttributionWidget(
+                  source: const Text('OpenStreetMap'),
+                  onTap: () => launchUrl(
+                    Uri.parse('https://www.openstreetmap.org/copyright'),
                   ),
-
-                  // Floating Glassmorphic Map Controls (Top-Right)
-                  Positioned(
-                    top: 10,
-                    right: 10,
-                    child: Column(
-                      children: [
-                        _buildGlassControlButton(
-                          icon: Icons.add_rounded,
-                          onPressed: _zoomIn,
-                          tooltip: 'Zoom in',
-                        ),
-                        const SizedBox(height: 6),
-                        _buildGlassControlButton(
-                          icon: Icons.remove_rounded,
-                          onPressed: _zoomOut,
-                          tooltip: 'Zoom out',
-                        ),
-                        const SizedBox(height: 6),
-                        _buildGlassControlButton(
-                          icon: _autoFollow ? Icons.near_me_rounded : Icons.my_location_rounded,
-                          onPressed: _toggleAutoFollow,
-                          tooltip: _autoFollow ? 'Tracking' : 'Follow Device',
-                          iconColor: _autoFollow ? AppColors.cyan : Colors.white70,
-                          isActive: _autoFollow,
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // OpenStreetMap attribution badge (Bottom-Right, subtle glass)
-                  Positioned(
-                    right: 8,
-                    bottom: 6,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.5),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-                          ),
-                          child: Text(
-                            '© OpenStreetMap',
-                            style: AppTypography.sans(
-                              fontSize: 9,
-                              color: Colors.white70,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildGlassControlButton({
-    required IconData icon,
-    required VoidCallback onPressed,
-    required String tooltip,
-    Color iconColor = Colors.white,
-    bool isActive = false,
-  }) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: const Color(0xFF121420).withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isActive ? AppColors.cyan.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.12),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.3),
-                blurRadius: 6,
+        ),
+        if (phone != null)
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: _focusPhone,
+                child: const Text('This Device'),
+              ),
+              TextButton(
+                onPressed: _showBoth,
+                child: const Text('Show both devices'),
               ),
             ],
           ),
-          child: IconButton(
-            icon: Icon(icon, size: 18, color: iconColor),
-            onPressed: onPressed,
-            tooltip: tooltip,
-            padding: EdgeInsets.zero,
-            splashRadius: 18,
+        if (_message != null) ...[
+          const SizedBox(height: 8),
+          Text(_message!, style: const TextStyle(color: AppColors.gray)),
+        ],
+        if (_action != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: _handleLocationAction,
+              child: Text(switch (_action) {
+                _LocationAction.request => 'Use phone location',
+                _LocationAction.appSettings => 'Open app settings',
+                _ => 'Open location settings',
+              }),
+            ),
           ),
-        ),
-      ),
+      ],
     );
   }
+
+  Marker _marker(
+    LatLng point,
+    String label,
+    Color color, {
+    String? detail,
+  }) => Marker(
+    point: point,
+    width: detail == null ? 124 : 160,
+    height: detail == null ? 58 : 78,
+    alignment: Alignment.topCenter,
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.bottomCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFF161522),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(fontSize: 11, color: Colors.white),
+                  ),
+                  if (detail != null)
+                    Text(
+                      detail,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.gray,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Icon(Icons.location_on, size: 28, color: color),
+        ],
+      ),
+    ),
+  );
 }
